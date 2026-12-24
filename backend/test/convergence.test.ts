@@ -9,6 +9,7 @@ import {
   type LiveSocket,
   PixelDocument,
   type Snapshot,
+  UNDO,
 } from '@pixel-canvas/shared'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Random } from '../../shared/test/random.js'
@@ -294,5 +295,26 @@ it.each([
       const { n } = disk.document.toSnapshot().clients[drawing.client]!
       expect(n, `seed ${seed}`).toBe(drawing['nextNumber'] - 1)
     }
+  }
+})
+
+it('everybody ends with the same picture while old actions become permanent', { timeout: 120_000 }, async () => {
+  const real = { ...UNDO }
+  Object.assign(UNDO, { perPerson: 6, guaranteed: 2, people: 5 })
+  try {
+    for (let seed = 101; seed <= 112; seed++) {
+      const { disk, painters } = await simulate(seed, {
+        lostConnections: true,
+        restarts: true,
+        crashes: true,
+        resizing: false,
+      })
+      const { history } = disk.document.toSnapshot()
+      expect(new Set(history.map(({ client, action }) => `${client} ${action}`)).size).toBeLessThanOrEqual(10)
+      // They also agree about what can still be undone.
+      for (const { drawing } of painters) expect(drawing.view()!.toSnapshot().history).toEqual(history)
+    }
+  } finally {
+    Object.assign(UNDO, real)
   }
 })

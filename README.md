@@ -104,14 +104,26 @@ The goal is that everybody ends with the same picture, whatever the order and th
    confirmed picture and shows its own unconfirmed changes on top. When they come back with a number, they move to their
    place in the order, which is the same for all.
 3. **Undo leaves out an action** instead of painting over it. The latest changes are kept as layers above a fixed base,
-   so what others did below or above appears unchanged. Several hundred of the latest strokes can be undone, at most
-   1000, also after a reload. When that is used up, the oldest strokes of whoever takes up the most space become
-   permanent, so nobody can use up the undo of the others.
+   so what others did below or above appears unchanged. The rule for how far back it goes is below.
 4. **After an interruption** the browser says which number it saw last and gets only what it missed. Its own changes are
    numbered as well, so the server recognises those that it already has.
 5. **Changes are saved** two seconds after the first one, when the last person leaves and when the server stops. Browsers
    keep their own changes until the server says that they are in the database. If the server crashes, they send them again.
    If the connection to the database breaks while it confirms, the server recognises its own work and goes on.
+
+### How much can be undone
+
+**Everybody can take back at least their last 20 steps, whatever others do, and up to 200 while there is room.** A step
+is a stroke, a fill or a clear, of any size. This also holds after a reload.
+
+A picture remembers 1020 steps in total, so with five people or fewer everybody has the full 200. When there is no more
+room, each new step makes one old step permanent: the oldest one of whoever has not drawn for the longest time and has
+more than 20. Nobody ever loses more than their oldest step at once.
+
+There are two exceptions. The 20 steps can go, one by one, when more than 50 other people have drawn on the picture since.
+And changing the size makes everything before it permanent.
+
+### What travels
 
 Only changes travel, not whole pictures. The complete picture is sent once, when somebody opens it or has missed too
 much. The test in `backend/test/convergence.test.ts` runs the real code of both sides through random sequences of
@@ -156,7 +168,7 @@ Both kinds need the database from above, and create their own databases in it.
 
 | Command            | What it covers                                                                                                                                                                                                                                  |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm test`         | 250 tests: the drawing model compared with a simple one, the simulation described above, the server with a real PostgreSQL including rights, limits and restarts, and the pages                                                                 |
+| `npm test`         | 257 tests: the drawing model compared with a simple one, the simulation described above, the server with a real PostgreSQL including rights, limits and restarts, and the pages                                                                 |
 | `npm run test:e2e` | 63 browser tests at desktop and phone width: two people drawing at the same time, every tool, touch gestures, lost connections, a restart of the server, rights, accounts, and accessibility. Run `npx playwright install chromium` once before |
 | `npm run lint`     | ESLint, Prettier and the type checks                                                                                                                                                                                                            |
 

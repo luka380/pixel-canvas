@@ -18,10 +18,11 @@ export const LIMITS = {
 export const MAX_RUNS_PER_PATCH = 2048
 
 /**
- * How much can be undone, for all people together. A patch counts as `perPatch` and one for each of its runs, so there
- * are at most 1000 patches. What goes beyond it stays in the picture, but becomes permanent.
+ * How many actions can be undone. Everybody keeps their last `guaranteed` ones, whatever others do, and up to
+ * `perPerson` while there is room. A picture has room for `guaranteed` actions of `people` people, the owner and all
+ * who can draw at the same time. When it is used up, whoever has not drawn for the longest time gives up the oldest.
  */
-export const HISTORY = { size: 80_000, perPatch: 80 } as const
+export const UNDO = { perPerson: 200, guaranteed: 20, people: 51 } as const
 
 /** How many past browser windows a picture remembers, to recognise changes that are sent twice. */
 export const REMEMBERED_CLIENTS = 200

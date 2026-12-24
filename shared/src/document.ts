@@ -1,6 +1,17 @@
-import { cellX, cellY, STRIDE } from './cells.js'
+import { fromBase64, toBase64 } from './base64.js'
+import {
+  CellMask,
+  type CellSet,
+  eachRun,
+  restoreCells,
+  storeCells,
+  type StoredCellSet,
+  unite,
+  weightOf,
+} from './cell-set.js'
+import { cellX, cellY } from './cells.js'
 import { WHITE } from './colors.js'
-import { HISTORY, REMEMBERED_CLIENTS } from './limits.js'
+import { REMEMBERED_CLIENTS, UNDO } from './limits.js'
 
 /**
  * One thing a person did, for example a stroke. A browser window is a "client", and numbers its changes 1, 2, 3...
@@ -21,13 +32,15 @@ export type OrderedChange = { rev: number } & (
   { client: string; user: string; n: number; change: DrawingChange } | { change: ResizeChange }
 )
 
-/** Painted cells that can still be undone. `undone` is the revision of the undo, or 0. */
-export interface Patch extends ActionId {
+/** Painted cells of an action that can still be undone. `undone` is the revision of the undo, or 0. */
+interface Patch extends ActionId {
   readonly user: string
   readonly color: number
-  readonly runs: readonly number[]
+  readonly cells: CellSet
   readonly undone: number
 }
+
+type StoredPatch = Omit<Patch, 'cells'> & { readonly runs: StoredCellSet }
 
 /** What is remembered about a client: its last change, and its last action that can no longer be undone. */
 interface ClientEntry {
@@ -43,9 +56,13 @@ export interface Snapshot {
   height: number
   /** RGB bytes of the permanent part, in base64. */
   base: string
-  history: Patch[]
+  history: StoredPatch[]
   clients: Record<string, ClientEntry>
 }
+
+/** An action that others painted over while it was going on has several patches. More than these are put together. */
+const MAX_PATCHES_PER_ACTION = 8
+const MAX_WEIGHT_PER_ACTION = 2048
 
 /**
  * A picture, as the result of changes in the order of the server.
@@ -55,19 +72,17 @@ export interface Snapshot {
  * whatever others painted below or above them stays as it is.
  */
 export class PixelDocument {
-  #pixels: Uint32Array
-
   private constructor(
     public rev: number,
     public width: number,
     public height: number,
     private base: Uint32Array,
+    /** In the order in which they lie on each other. */
     private history: Patch[],
     private clients: Map<string, ClientEntry>,
-  ) {
-    this.#pixels = base
-    this.replay()
-  }
+    /** The visible colours, or null when they have to be put together again. */
+    private visible: Uint32Array | null = null,
+  ) {}
 
   static blank(width: number, height: number): PixelDocument {
     return PixelDocument.fromPixels(width, height, new Uint32Array(width * height).fill(WHITE))
@@ -79,10 +94,15 @@ export class PixelDocument {
   }
 
   static fromSnapshot(snapshot: Snapshot): PixelDocument {
-    const { rev, width, height, history, clients } = snapshot
+    const { rev, width, height, clients } = snapshot
     const base = unpackColors(snapshot.base)
     if (base.length !== width * height) throw new Error('The size of the picture does not match its content')
-    return new PixelDocument(rev, width, height, base, [...history], new Map(Object.entries(clients)))
+    const history = snapshot.history.map(({ runs, ...patch }) => ({ ...patch, cells: restoreCells(runs) }))
+    const document = new PixelDocument(rev, width, height, base, history, new Map(Object.entries(clients)))
+    // Earlier versions kept permanent patches in the history, and more actions.
+    for (const patch of history) if (document.isPermanent(patch)) document.settle(patch)
+    document.limitActions()
+    return document
   }
 
   toSnapshot(): Snapshot {
@@ -90,26 +110,24 @@ export class PixelDocument {
       rev: this.rev,
       width: this.width,
       height: this.height,
-      base: packColors(this.base),
-      history: [...this.history],
+      base: toBase64(toRgbBytes(this.base)),
+      history: this.history.map(({ cells, ...patch }) => ({ ...patch, runs: storeCells(cells) })),
       clients: Object.fromEntries(this.clients),
     }
   }
 
   clone(): PixelDocument {
-    return new PixelDocument(
-      this.rev,
-      this.width,
-      this.height,
-      this.base.slice(),
-      [...this.history],
-      new Map(this.clients),
-    )
+    const { rev, width, height, base, history, clients, visible } = this
+    return new PixelDocument(rev, width, height, base.slice(), [...history], new Map(clients), visible?.slice())
   }
 
   /** The visible colours, row by row. */
   get pixels(): Readonly<Uint32Array> {
-    return this.#pixels
+    if (!this.visible) {
+      this.visible = this.base.slice()
+      for (const { undone, color, cells } of this.history) if (!undone) this.fill(this.visible, color, cells)
+    }
+    return this.visible
   }
 
   contains(x: number, y: number): boolean {
@@ -117,7 +135,7 @@ export class PixelDocument {
   }
 
   colorAt(x: number, y: number): number {
-    return this.#pixels[y * this.width + x]!
+    return this.pixels[y * this.width + x]!
   }
 
   /** The number of the last change of a client that is part of this picture. */
@@ -145,7 +163,7 @@ export class PixelDocument {
 
   /** The action that the next undo of this person takes back. */
   nextUndo(user: string): ActionId | null {
-    const patch = this.history.findLast((p) => p.user === user && !p.undone && !this.isPermanent(p))
+    const patch = this.actions().findLast((action) => action.user === user && !action.undone)
     return patch ? { client: patch.client, action: patch.action } : null
   }
 
@@ -153,129 +171,138 @@ export class PixelDocument {
   nextRedo(user: string): ActionId | null {
     let latest: Patch | null = null
     for (const patch of this.history) {
-      if (patch.user === user && !this.isPermanent(patch) && patch.undone > (latest?.undone ?? 0)) latest = patch
+      if (patch.user === user && patch.undone > (latest?.undone ?? 0)) latest = patch
     }
     return latest && { client: latest.client, action: latest.action }
   }
 
-  private paint(client: string, user: string, { action, color, runs }: PaintChange): void {
-    const sameAction = this.history.find((p) => p.client === client && p.action === action)
-    // Doing something new gives up the possibility to redo, as in every other program.
-    if (!sameAction) this.history = this.history.filter((p) => !(p.user === user && p.undone))
-
-    // An action is undone as a whole, also when a part of it arrives later.
-    const undone = sameAction?.undone ?? 0
-    const last = this.history.at(-1)
-    if (last && last.client === client && last.action === action && last.color === color) {
-      this.history[this.history.length - 1] = { ...last, runs: [...last.runs, ...runs] }
-    } else {
-      this.history.push({ client, action, user, color, runs, undone })
-    }
-    if (!undone) fillRuns(this.#pixels, this.width, this.height, color, runs)
-    if (this.size() > HISTORY.size) this.shortenHistory()
+  /** The first patch of every action, oldest first. */
+  private actions(): Patch[] {
+    const known = new Set<string>()
+    return this.history.filter(({ client, action }) => known.size < known.add(`${client} ${action}`).size)
   }
 
-  private setUndone({ client, action }: ActionId, user: string, undone: number): void {
-    let changed = false
+  private paint(client: string, user: string, { action, color, runs }: PaintChange): void {
+    const id = { client, action }
+    const patches = this.history.filter((patch) => isSameAction(patch, id))
+    const first = patches[0]
+    const patch = { client, action, user, color: first?.color ?? color, cells: unite(runs), undone: first?.undone ?? 0 }
+    // An action is undone as a whole, also when a part of it arrives later.
+    if (this.visible && !patch.undone) this.fill(this.visible, patch.color, patch.cells)
+    if (first) return this.extend(patches, patch)
+
+    const isLate = this.isPermanent(id) || this.history.some((p) => p.client === client && p.action > action)
+    // Doing something new gives up the possibility to redo, as in every other program.
+    if (!isLate) this.history = this.history.filter((p) => !(p.user === user && p.undone))
+    this.history.push(patch)
+    if (isLate) this.settle(patch)
+    else this.limitActions()
+  }
+
+  /** Adds a part to an action. It lies above everything that was painted before it, but below what follows. */
+  private extend(patches: Patch[], part: Patch): void {
+    const last = patches.at(-1)!
+    const index = this.history.indexOf(last)
+    const above = this.history.slice(index + 1)
+    const mask = above.length > 0 && new CellMask(part.cells)
+    if (!mask || !above.some((patch) => mask.touches(patch.cells))) {
+      this.history[index] = { ...last, cells: unite(last.cells, part.cells) }
+      return
+    }
+    this.history.push(part)
+    const all = [...patches, part]
+    const weight = all.reduce((sum, { cells }) => sum + weightOf(cells), 0)
+    if (all.length <= MAX_PATCHES_PER_ACTION && weight <= MAX_WEIGHT_PER_ACTION) return
+    // Then the whole action moves to the top. Its first patch stays without cells, because it marks its age.
+    this.history = this.history.filter((patch) => patch === patches[0] || !all.includes(patch))
+    this.history[this.history.indexOf(patches[0]!)] = { ...patches[0]!, cells: [] }
+    this.history.push({ ...part, cells: unite(...all.map(({ cells }) => cells)) })
+    this.visible = null
+  }
+
+  private setUndone(id: ActionId, user: string, undone: number): void {
     this.history = this.history.map((patch) => {
-      const affected = patch.client === client && patch.action === action && patch.user === user
-      if (!affected || this.isPermanent(patch) || Boolean(patch.undone) === Boolean(undone)) return patch
-      changed = true
-      return { ...patch, undone }
+      const isMeant = isSameAction(patch, id) && patch.user === user && Boolean(patch.undone) !== Boolean(undone)
+      return isMeant ? { ...patch, undone } : patch
     })
-    if (changed) this.replay()
+    this.visible = null
   }
 
   /** Cuts off or adds cells on the right and at the bottom. Everything before it becomes permanent. */
   private resize(width: number, height: number): void {
-    for (const { client, action } of this.history) this.makePermanent(client, action)
+    const { pixels } = this
+    for (const patch of this.history) this.makePermanent(patch)
     this.history = []
     const base = new Uint32Array(width * height).fill(WHITE)
     const shared = Math.min(width, this.width)
     for (let y = 0; y < Math.min(height, this.height); y++) {
-      base.set(this.#pixels.subarray(y * this.width, y * this.width + shared), y * width)
+      base.set(pixels.subarray(y * this.width, y * this.width + shared), y * width)
     }
     this.base = base
     this.width = width
     this.height = height
-    this.replay()
-  }
-
-  private replay(): void {
-    this.#pixels = this.base.slice()
-    for (const { undone, color, runs } of this.history) {
-      if (!undone) fillRuns(this.#pixels, this.width, this.height, color, runs)
-    }
-  }
-
-  private size(): number {
-    return this.history.reduce((sum, patch) => sum + sizeOf(patch), 0)
+    this.visible = null
   }
 
   /**
-   * Makes the oldest actions permanent, always those of the person who takes up the most space. So nobody can use up
-   * the undo of the others. A little more than necessary is freed, so that this does not happen with every change.
+   * Makes the oldest actions permanent when there are too many, see UNDO. A change adds one action at most, so nobody
+   * loses more than their oldest one with it.
    */
-  private shortenHistory(): void {
-    while (this.size() > HISTORY.size) {
-      const undoable = new Map<string, Patch[]>()
-      for (const patch of this.history) {
-        if (!this.isPermanent(patch)) undoable.set(patch.user, [...(undoable.get(patch.user) ?? []), patch])
-      }
-      const sizes = new Map([...undoable].map(([user, patches]) => [user, patches.reduce((n, p) => n + sizeOf(p), 0)]))
-      let excess = this.size() - HISTORY.size * 0.95
-      while (excess > 0 && sizes.size > 0) {
-        const [user, size] = [...sizes].reduce((most, next) => (next[1] > most[1] ? next : most))
-        const patch = undoable.get(user)!.shift()
-        if (!patch) {
-          sizes.delete(user)
-          continue
+  private limitActions(): void {
+    for (;;) {
+      const actions = this.actions()
+      const counts = new Map<string, number>()
+      for (const { user } of actions) counts.set(user, (counts.get(user) ?? 0) + 1)
+      let user = [...counts.keys()].find((one) => counts.get(one)! > UNDO.perPerson)
+      if (user === undefined) {
+        if (actions.length <= UNDO.guaranteed * UNDO.people) return
+        const lastChanges = new Map<string, number>()
+        for (const entry of this.clients.values()) {
+          lastChanges.set(entry.user, Math.max(entry.rev, lastChanges.get(entry.user) ?? 0))
         }
-        this.makePermanent(patch.client, patch.action)
-        sizes.set(user, size - sizeOf(patch))
-        excess -= sizeOf(patch)
+        const longestAway = [...counts.keys()].sort((a, b) => lastChanges.get(a)! - lastChanges.get(b)!)
+        user = longestAway.find((one) => counts.get(one)! > UNDO.guaranteed) ?? longestAway[0]!
       }
-      this.settlePermanent()
+      const oldest = actions.find((action) => action.user === user)!
+      for (const patch of this.history) if (isSameAction(patch, oldest)) this.settle(patch)
+      this.makePermanent(oldest)
     }
   }
 
-  /** Nothing of the action can be undone any more, because half an undo would be a surprise. */
-  private makePermanent(client: string, action: number): void {
+  /**
+   * Moves a patch from the history into the base, without changing the picture now or after any undo. What lies below
+   * it can never be seen again, so these cells are removed there.
+   */
+  private settle(patch: Patch): void {
+    const index = this.history.indexOf(patch)
+    const above = this.history.slice(index + 1)
+    let below = this.history.slice(0, index)
+    if (!patch.undone) {
+      this.fill(this.base, patch.color, patch.cells)
+      const mask = new CellMask(patch.cells)
+      below = below.map((other) => (mask.touches(other.cells) ? { ...other, cells: mask.without(other.cells) } : other))
+    }
+    this.history = [...below, ...above]
+  }
+
+  /** Remembers it, because a part that arrives late cannot be undone either. */
+  private makePermanent({ client, action }: ActionId): void {
     const entry = this.clients.get(client)
     if (entry) this.clients.set(client, { ...entry, permanent: Math.max(entry.permanent, action) })
   }
 
-  /**
-   * Moves the cells of permanent patches into the base, without changing the picture now or after any undo. A cell has
-   * to stay in the history only while an older patch that can still be undone covers it. Otherwise it would end up
-   * below that patch.
-   */
-  private settlePermanent(): void {
-    // The newest permanent colour of a cell hides all older ones for ever.
-    const hidden = new Uint8Array(STRIDE * STRIDE)
-    const visible: Patch[] = []
-    for (const patch of this.history.toReversed()) {
-      if (!this.isPermanent(patch)) visible.push(patch)
-      else if (!patch.undone) {
-        const { unmarked } = splitRuns(patch.runs, hidden)
-        markRuns(hidden, unmarked)
-        visible.push({ ...patch, runs: unmarked })
-      }
-    }
-    const covered = new Uint8Array(STRIDE * STRIDE)
-    this.history = visible.reverse().flatMap((patch) => {
-      if (!this.isPermanent(patch)) {
-        markRuns(covered, patch.runs)
-        return [patch]
-      }
-      const { marked, unmarked } = splitRuns(patch.runs, covered)
-      fillRuns(this.base, this.width, this.height, patch.color, unmarked)
-      return marked.length > 0 ? [{ ...patch, runs: marked }] : []
-    })
-  }
-
   private isPermanent({ client, action }: ActionId): boolean {
     return action <= (this.clients.get(client)?.permanent ?? 0)
+  }
+
+  private fill(pixels: Uint32Array, color: number, cells: CellSet): void {
+    eachRun(cells, (first, length) => {
+      const x = cellX(first)
+      const y = cellY(first)
+      if (x >= this.width || y >= this.height) return
+      const start = y * this.width + x
+      pixels.fill(color, start, start + Math.min(length, this.width - x))
+    })
   }
 
   private forgetOldClients(): void {
@@ -289,37 +316,7 @@ export class PixelDocument {
   }
 }
 
-const sizeOf = ({ runs }: Patch): number => HISTORY.perPatch + runs.length / 2
-
-/** Marks the cells of the runs in a mask that is addressed like the runs. */
-function markRuns(mask: Uint8Array, runs: readonly number[]): void {
-  for (let i = 0; i < runs.length; i += 2) mask.fill(1, runs[i]!, runs[i]! + runs[i + 1]!)
-}
-
-/** Separates the cells that are marked from the others. */
-function splitRuns(runs: readonly number[], mask: Uint8Array): { marked: number[]; unmarked: number[] } {
-  const parts = { marked: [] as number[], unmarked: [] as number[] }
-  for (let i = 0; i < runs.length; i += 2) {
-    const end = runs[i]! + runs[i + 1]!
-    for (let start = runs[i]!; start < end;) {
-      let next = start + 1
-      while (next < end && mask[next] === mask[start]) next++
-      ;(mask[start] ? parts.marked : parts.unmarked).push(start, next - start)
-      start = next
-    }
-  }
-  return parts
-}
-
-function fillRuns(pixels: Uint32Array, width: number, height: number, color: number, runs: readonly number[]): void {
-  for (let i = 0; i < runs.length; i += 2) {
-    const x = cellX(runs[i]!)
-    const y = cellY(runs[i]!)
-    if (x >= width || y >= height) continue
-    const start = y * width + x
-    pixels.fill(color, start, start + Math.min(runs[i + 1]!, width - x))
-  }
-}
+const isSameAction = (a: ActionId, b: ActionId): boolean => a.client === b.client && a.action === b.action
 
 export function toRgbBytes(colors: Readonly<Uint32Array>): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(colors.length * 3)
@@ -331,17 +328,11 @@ export function toRgbBytes(colors: Readonly<Uint32Array>): Uint8Array<ArrayBuffe
   return bytes
 }
 
-function packColors(colors: Uint32Array): string {
-  let text = ''
-  for (const byte of toRgbBytes(colors)) text += String.fromCharCode(byte)
-  return btoa(text)
-}
-
 function unpackColors(base64: string): Uint32Array {
-  const text = atob(base64)
-  const colors = new Uint32Array(text.length / 3)
+  const bytes = fromBase64(base64)
+  const colors = new Uint32Array(bytes.length / 3)
   for (let i = 0; i < colors.length; i++) {
-    colors[i] = (text.charCodeAt(i * 3) << 16) | (text.charCodeAt(i * 3 + 1) << 8) | text.charCodeAt(i * 3 + 2)
+    colors[i] = (bytes[i * 3]! << 16) | (bytes[i * 3 + 1]! << 8) | bytes[i * 3 + 2]!
   }
   return colors
 }

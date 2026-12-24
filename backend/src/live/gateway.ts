@@ -110,8 +110,9 @@ export class Gateway {
   private serve(connection: Connection, pictureId: string): void {
     const { socket, signedIn } = connection
     const send = (text: string) => {
+      // What waited before counts, because a single message with the whole picture can be bigger.
+      if (socket.bufferedAmount > MAX_WAITING_BYTES) return socket.close(CLOSE.tooSlow)
       socket.send(text)
-      if (socket.bufferedAmount > MAX_WAITING_BYTES) socket.close(CLOSE.tooSlow)
     }
     const changes = new TokenBucket(60, 200)
     const others = new TokenBucket(60, 200)
