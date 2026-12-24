@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "module": "preserve"
+  },
+  "include": ["e2e", "*.config.ts"]
+}

@@ -15,7 +15,7 @@
     "dev": "tsc -b shared backend && concurrently -k -n types,server,web \"tsc -b shared backend --watch --preserveWatchOutput\" \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "build": "tsc -b shared backend && npm run build -w frontend",
     "lint": "eslint . && prettier --check . && npm run typecheck",
-    "typecheck": "tsc -b shared backend && tsc -p shared/tsconfig.test.json && tsc -p backend/tsconfig.test.json && npm run typecheck -w frontend",
+    "typecheck": "tsc -b shared backend && tsc -p . && tsc -p shared/tsconfig.test.json && tsc -p backend/tsconfig.test.json && npm run typecheck -w frontend",
     "format": "prettier --write .",
     "test": "tsc -b shared backend && vitest run",
     "test:e2e": "npm run build && playwright test"
