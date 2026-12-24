@@ -218,6 +218,8 @@ export class Room {
       throw error
     }
     this.savedRev = rev
+    // A window can only forget its own changes when it has got them back before.
+    this.sendCollected()
     this.sendAll({ type: 'saved', rev })
   }
 
