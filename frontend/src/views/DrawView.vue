@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CLOSE, LIMITS, toHex } from '@pixel-canvas/shared'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { accessNote } from '../access'
 import DeleteDialog from '../components/DeleteDialog.vue'
 import ModalDialog from '../components/ModalDialog.vue'
@@ -34,7 +34,7 @@ const { state, picture, people, you, version, document: drawing, canDraw, unsave
 const { tool, color, brush, recent } = painting
 
 const area = useTemplateRef<InstanceType<typeof DrawingArea>>('area')
-const dialog = ref<'export' | 'settings' | 'delete' | 'people' | null>(null)
+const dialog = ref<'export' | 'settings' | 'delete' | 'people' | 'leave' | null>(null)
 const showsColors = ref(false)
 
 const isOwner = computed(() => picture.value !== null && picture.value.owner === session.user?.username)
@@ -83,6 +83,19 @@ function clear(): void {
 async function deleted(): Promise<void> {
   toasts.show('The picture is deleted.')
   await router.push('/my-pictures')
+}
+
+/** Asks before leaving while the connection is lost and changes exist only here. */
+let answer: ((leave: boolean) => void) | null = null
+onBeforeRouteLeave(() => {
+  if (!live.wouldLose()) return true
+  dialog.value = 'leave'
+  return new Promise<boolean>((resolve) => (answer = resolve))
+})
+function decide(leave: boolean): void {
+  answer?.(leave)
+  answer = null
+  dialog.value = null
 }
 
 const TOOL_KEYS: Record<string, Tool> = { p: 'pencil', b: 'pencil', e: 'eraser', f: 'fill', i: 'picker', h: 'hand' }
@@ -247,6 +260,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', shortcut))
       @close="dialog = null"
       @deleted="deleted"
     />
+    <ModalDialog v-if="dialog === 'leave'" title="Leave without your last changes?" @close="decide(false)">
+      <p>The connection is lost, so your last changes could not be sent. They are lost when you leave now.</p>
+      <div class="row">
+        <button class="button primary" type="button" autofocus @click="decide(false)">Stay</button>
+        <button class="button danger" type="button" @click="decide(true)">Leave</button>
+      </div>
+    </ModalDialog>
     <ModalDialog v-if="dialog === 'people'" title="Here now" @close="dialog = null">
       <PeopleList :people="people" :you="you" />
       <p v-if="picture" class="muted">{{ accessNote(picture.access, picture.owner) }}.</p>

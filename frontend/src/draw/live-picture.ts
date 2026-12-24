@@ -11,9 +11,18 @@ import {
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { liveUrl } from '../api'
 
+/** A UUID. The function of the browser for it exists only on HTTPS and localhost. */
+export function randomId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
+}
+
 /** Connects the page to a picture, and holds what the server says about it. */
 export function useLivePicture(id: string, user: string | null, onRejected: () => void) {
-  const drawing = new LiveDrawing(crypto.randomUUID(), user)
+  const drawing = new LiveDrawing(randomId(), user)
   const state = ref<ConnectionState>('connecting')
   const closeCode = ref(0)
   const picture = shallowRef<PictureInfo | null>(null)
@@ -84,9 +93,13 @@ export function useLivePicture(id: string, user: string | null, onRejected: () =
   })
 
   const retry = () => connection.retryNow()
-  /** Asks before closing the page while changes exist only here. */
+  /** Sends the last changes, and returns whether some would be lost because there is no connection. */
+  function wouldLose(): boolean {
+    connection.flush()
+    return (state.value === 'offline' || state.value === 'connecting') && drawing.hasUnconfirmed
+  }
   function warn(event: BeforeUnloadEvent): void {
-    if (drawing.unsaved > 0) event.preventDefault()
+    if (wouldLose()) event.preventDefault()
   }
 
   onMounted(() => {
@@ -115,6 +128,7 @@ export function useLivePicture(id: string, user: string | null, onRejected: () =
     canUndo,
     canRedo,
     changed,
+    wouldLose,
     moveCursor: (at: Position | null) => connection.moveCursor(at),
   }
 }

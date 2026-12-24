@@ -21,6 +21,12 @@ export class ApiFailure extends Error {
 
 const UNREACHABLE = new ApiFailure('UNREACHABLE', 'The server cannot be reached. Try again in a moment.')
 
+let signedOut: () => void = () => undefined
+/** Calls this when the server says that nobody is logged in any more, for example after 30 days. */
+export const onSignedOut = (callback: () => void): void => {
+  signedOut = callback
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response
   try {
@@ -37,6 +43,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const content: unknown = await response.json()
   if (response.ok) return content as T
   const { code, message } = content as ErrorDto
+  if (code === 'NOT_SIGNED_IN') signedOut()
   throw new ApiFailure(code, message)
 }
 

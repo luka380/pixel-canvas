@@ -101,6 +101,11 @@ export class LiveDrawing {
     return this.own.length
   }
 
+  /** Whether the server has not confirmed some of the own changes yet. */
+  get hasUnconfirmed(): boolean {
+    return this.own.some((own) => own.rev === null)
+  }
+
   hello(): ClientMessage {
     return { type: 'hello', client: this.client, epoch: this.epoch, rev: this.confirmed?.rev ?? 0 }
   }

@@ -194,6 +194,39 @@ test('nothing is lost when the connection breaks', async ({ person }) => {
   expect(await ana.exported()).toBe(await ben.exported())
 })
 
+test('leaving right after drawing loses nothing, and asks first while the connection is lost', async ({ person }) => {
+  const [ana, ben] = [await person('ana'), await person('ben')]
+  const url = await ana.createPicture('Leaving')
+  let isDown = false
+  const connections: { close(): Promise<void> }[] = []
+  await ben.page.routeWebSocket(/\/api\/live/, async (socket) => {
+    if (isDown) return socket.close()
+    connections.push(socket)
+    socket.connectToServer()
+  })
+  await ben.open(url)
+  await ben.color(GREEN)
+  await ben.draw([1, 1], [9, 1])
+  await ben.page.getByRole('link', { name: 'Back to the gallery' }).click()
+  await ana.sees(9, 1, GREEN)
+
+  await ben.page.goBack()
+  await ben.ready()
+  isDown = true
+  await Promise.all(connections.map((socket) => socket.close()))
+  await expect(ben.page.getByText(/^Offline/)).toBeVisible()
+  await ben.color(BLUE)
+  await ben.draw([1, 3], [9, 3])
+  await ben.page.getByRole('link', { name: 'Back to the gallery' }).click()
+  await expect(ben.page.getByRole('heading', { name: 'Leave without your last changes?' })).toBeVisible()
+  await ben.page.getByRole('button', { name: 'Stay' }).click()
+  isDown = false
+  await ana.sees(9, 3, BLUE)
+  await ben.saved()
+  await ben.page.getByRole('link', { name: 'Back to the gallery' }).click()
+  await expect(ben.page).toHaveURL('/gallery')
+})
+
 test('the picture is still there after a reload and a restart of the server', async ({ person, server }) => {
   const [ana, ben] = [await person('ana'), await person('ben')]
   const url = await ana.createPicture('Lasting')

@@ -1,11 +1,13 @@
 import type { UserDto } from '@pixel-canvas/shared'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { api } from '../api'
+import { api, onSignedOut } from '../api'
 
 /** Who is logged in. The cookie that proves it is out of reach for scripts. */
 export const useSession = defineStore('session', () => {
   const user = ref<UserDto | null>(null)
+
+  onSignedOut(() => (user.value = null))
 
   async function load(): Promise<void> {
     try {

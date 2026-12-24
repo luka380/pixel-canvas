@@ -27,7 +27,9 @@ const SEND_EVERY = 50
 /** Two per tick are fewer than the server allows, also when a lot has piled up. */
 const CHANGES_PER_TICK = 2
 const PING_AFTER = 10_000
-const GIVE_UP_AFTER = 20_000
+const ANSWER_WITHIN = 10_000
+/** Still within the burst that the server allows. */
+const MAX_CHANGES_AT_ONCE = 100
 const LONGEST_PAUSE = 10_000
 /** Codes from here on mean that it is worth connecting again. */
 const FIRST_TEMPORARY_CODE = 4100
@@ -40,7 +42,8 @@ export class LiveConnection {
   private retry: ReturnType<typeof setTimeout> | null = null
   private failures = 0
   private lastMessageAt = 0
-  private lastPingAt = 0
+  /** Since when the server owes an answer, either to the greeting or to a ping. */
+  private waitingSince: number | null = null
   private cursor: Position | null | undefined
 
   constructor(
@@ -54,7 +57,9 @@ export class LiveConnection {
     this.connect()
   }
 
+  /** Sends what is left and disconnects. */
   stop(): void {
+    this.flush()
     if (this.ticker) clearInterval(this.ticker)
     if (this.retry) clearTimeout(this.retry)
     this.ticker = null
@@ -67,6 +72,11 @@ export class LiveConnection {
     if (this.state === 'offline') this.connect()
   }
 
+  /** Sends all changes at once instead of one after the other, because the page is about to close. */
+  flush(): void {
+    if (this.state === 'online') this.sendChanges(MAX_CHANGES_AT_ONCE)
+  }
+
   /** Only the latest position is sent. */
   moveCursor(at: Position | null): void {
     this.cursor = at
@@ -75,7 +85,7 @@ export class LiveConnection {
   private connect(): void {
     if (this.retry) clearTimeout(this.retry)
     this.retry = null
-    this.lastMessageAt = Date.now()
+    this.waitingSince = Date.now()
     this.cursor = undefined
     this.setState('connecting')
     const socket = this.openSocket()
@@ -87,6 +97,7 @@ export class LiveConnection {
 
   private receive(message: ServerMessage): void {
     this.lastMessageAt = Date.now()
+    this.waitingSince = null
     if (!this.drawing.receive(message)) {
       this.lost(0)
       return
@@ -100,17 +111,21 @@ export class LiveConnection {
 
   private tick(): void {
     if (this.state !== 'online' && this.state !== 'connecting') return
-    const silence = Date.now() - this.lastMessageAt
-    // A connection can die without any notice, for example when a phone changes its network.
-    if (silence > GIVE_UP_AFTER) return this.lost(0)
+    // A connection can die without any notice, for example when a phone changes its network. Silence alone means
+    // nothing, because browsers call this only once a minute while the page is in the background.
+    if (this.waitingSince !== null && Date.now() - this.waitingSince > ANSWER_WITHIN) return this.lost(0)
     if (this.state !== 'online') return
-    if (silence > PING_AFTER && Date.now() - this.lastPingAt > PING_AFTER) {
-      this.lastPingAt = Date.now()
+    if (this.waitingSince === null && Date.now() - this.lastMessageAt > PING_AFTER) {
+      this.waitingSince = Date.now()
       this.send({ type: 'ping' })
     }
-    for (const message of this.drawing.takeOutgoing(CHANGES_PER_TICK)) this.send(message)
+    this.sendChanges(CHANGES_PER_TICK)
     if (this.cursor !== undefined) this.send({ type: 'cursor', at: this.cursor })
     this.cursor = undefined
+  }
+
+  private sendChanges(limit: number): void {
+    for (const message of this.drawing.takeOutgoing(limit)) this.send(message)
   }
 
   private lost(code: number): void {

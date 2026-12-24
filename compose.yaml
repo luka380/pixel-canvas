@@ -30,7 +30,7 @@ services:
       DEMO_DATA: ${DEMO_DATA:-true}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
     ports:
-      - "${WEB_ADDRESS:-127.0.0.1}:${WEB_PORT:-8090}:3000"
+      - '${WEB_ADDRESS:-127.0.0.1}:${WEB_PORT:-8090}:3000'
     depends_on:
       db: { condition: service_healthy }
     healthcheck:
@@ -42,7 +42,7 @@ services:
     stop_grace_period: 30s
     read_only: true
     cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ['no-new-privileges:true']
     restart: unless-stopped
 
 volumes:
