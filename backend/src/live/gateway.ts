@@ -1,0 +1,164 @@
+import { randomUUID } from 'node:crypto'
+import type { IncomingMessage, Server } from 'node:http'
+import type { Duplex } from 'node:stream'
+import { setTimeout as wait } from 'node:timers/promises'
+import { CLOSE } from '@pixel-canvas/shared'
+import { type WebSocket, WebSocketServer } from 'ws'
+import { z } from 'zod'
+import type { Config } from '../config.js'
+import { clientAddress } from '../http/client-address.js'
+import { isOwnOrigin } from '../security/origin.js'
+import type { Sessions, SignedIn } from '../security/sessions.js'
+import { MAX_MESSAGE_BYTES, readMessage } from './messages.js'
+import type { Peer, Room } from './room.js'
+import type { Rooms } from './rooms.js'
+import { TokenBucket } from './token-bucket.js'
+
+export const LIVE_PATH = '/api/live'
+
+const HEARTBEAT = 25_000
+const HELLO_WITHIN = 10_000
+const MAX_CONNECTIONS_PER_ADDRESS = 100
+/** Someone who cannot keep up is disconnected, and gets what is missing after connecting again. */
+const MAX_WAITING_BYTES = 4 * 1024 * 1024
+
+interface Connection {
+  socket: WebSocket
+  address: string
+  signedIn: SignedIn | null
+  alive: boolean
+}
+
+/** Accepts the WebSocket connections and checks everything that comes in before it reaches a room. */
+export class Gateway {
+  private readonly server = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES })
+  private readonly connections = new Set<Connection>()
+  private readonly heartbeat = setInterval(() => this.checkConnections(), HEARTBEAT)
+
+  constructor(
+    private readonly config: Config,
+    private readonly sessions: Sessions,
+    private readonly rooms: Rooms,
+  ) {}
+
+  listen(http: Server): void {
+    http.on('upgrade', (request, socket, head) => {
+      this.accept(request, socket, head).catch((error: unknown) => {
+        console.error(error)
+        refuse(socket, 500)
+      })
+    })
+  }
+
+  /** Disconnects the windows of somebody who logged out. */
+  closeSession(session: string): void {
+    for (const { signedIn, socket } of this.connections) {
+      if (signedIn?.session === session) socket.close(CLOSE.signedOut)
+    }
+  }
+
+  async stop(): Promise<void> {
+    clearInterval(this.heartbeat)
+    const sockets = [...this.connections].map((connection) => connection.socket)
+    for (const socket of sockets) socket.close(CLOSE.restart)
+    // Whoever does not answer within a second is cut off.
+    for (let i = 0; i < 10 && this.connections.size > 0; i++) await wait(100)
+    for (const socket of sockets) socket.terminate()
+  }
+
+  private async accept(request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    socket.on('error', () => socket.destroy())
+    const url = new URL(request.url ?? '/', 'http://localhost')
+    const picture = z.uuid().safeParse(url.searchParams.get('picture'))
+    if (url.pathname !== LIVE_PATH || !picture.success) return refuse(socket, 404)
+    // Browsers send cookies with WebSockets of any website, so this check is what keeps other websites out.
+    if (!isOwnOrigin(request, this.config.origins)) return refuse(socket, 403)
+    const address = clientAddress(request, this.config.trustedProxies)
+    const fromHere = [...this.connections].filter((connection) => connection.address === address)
+    if (fromHere.length >= MAX_CONNECTIONS_PER_ADDRESS) return refuse(socket, 429)
+
+    const signedIn = await this.sessions.find(request)
+    this.server.handleUpgrade(request, socket, head, (webSocket) => {
+      this.serve({ socket: webSocket, address, signedIn, alive: true }, picture.data)
+    })
+  }
+
+  private serve(connection: Connection, pictureId: string): void {
+    const { socket, signedIn } = connection
+    const peer: Peer = {
+      id: randomUUID(),
+      user: signedIn?.user ?? null,
+      send: (text) => {
+        socket.send(text)
+        if (socket.bufferedAmount > MAX_WAITING_BYTES) socket.close(CLOSE.tooSlow)
+      },
+      close: (code) => socket.close(code),
+    }
+    const changes = new TokenBucket(60, 200)
+    const others = new TokenBucket(60, 200)
+    let room: Room | null = null
+    let greeted = false
+
+    const helloTimer = setTimeout(() => socket.close(CLOSE.invalid), HELLO_WITHIN)
+    this.connections.add(connection)
+    socket.on('pong', () => (connection.alive = true))
+    socket.on('error', () => undefined) // Always followed by 'close'.
+    socket.on('close', () => {
+      clearTimeout(helloTimer)
+      this.connections.delete(connection)
+      room?.leave(peer)
+    })
+
+    socket.on('message', (data, isBinary) => {
+      if (socket.readyState !== socket.OPEN) return
+      const message = isBinary ? null : readMessage(data.toString())
+      if (!message) return socket.close(CLOSE.invalid)
+      if (!(message.type === 'change' ? changes : others).take()) return socket.close(CLOSE.tooFast)
+
+      if (message.type === 'hello') {
+        if (greeted) return socket.close(CLOSE.invalid)
+        greeted = true
+        clearTimeout(helloTimer)
+        const join = (opened: Room) => {
+          if (socket.readyState !== socket.OPEN) return
+          room = opened
+          opened.join(peer, message)
+        }
+        this.rooms.use(pictureId, join).then(
+          (exists) => exists || socket.close(CLOSE.notFound),
+          (error: unknown) => {
+            console.error(error)
+            socket.close(CLOSE.restart)
+          },
+        )
+      } else if (message.type === 'ping') {
+        peer.send('{"type":"pong"}')
+      } else if (!room) {
+        socket.close(CLOSE.invalid)
+      } else if (message.type === 'change') {
+        room.change(peer, message.n, message.change)
+      } else {
+        room.moveCursor(peer, message.at)
+      }
+    })
+  }
+
+  private checkConnections(): void {
+    const now = new Date()
+    for (const connection of this.connections) {
+      const { socket, signedIn, alive } = connection
+      if (!alive) {
+        socket.terminate()
+      } else if (signedIn && signedIn.expiresAt <= now) {
+        socket.close(CLOSE.signedOut)
+      } else {
+        connection.alive = false
+        socket.ping()
+      }
+    }
+  }
+}
+
+function refuse(socket: Duplex, status: 403 | 404 | 429 | 500): void {
+  socket.end(`HTTP/1.1 ${status} Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+}
