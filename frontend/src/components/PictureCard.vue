@@ -3,13 +3,23 @@ import type { PictureDto } from '@pixel-canvas/shared'
 import { imageUrl } from '../api'
 
 defineProps<{ picture: PictureDto }>()
+/** Larger pictures are made smaller here, which leaves out whole rows unless the browser mixes the colours. */
+const SMALLEST_CARD = 160
+
 const date = (text: string) => new Date(text).toLocaleDateString('en', { dateStyle: 'medium' })
 </script>
 
 <template>
   <article class="box">
     <RouterLink class="image" :to="`/pictures/${picture.id}`" tabindex="-1" aria-hidden="true">
-      <img :src="imageUrl(picture)" alt="" :width="picture.width" :height="picture.height" loading="lazy" />
+      <img
+        :src="imageUrl(picture)"
+        alt=""
+        :class="{ fine: Math.max(picture.width, picture.height) > SMALLEST_CARD }"
+        :width="picture.width"
+        :height="picture.height"
+        loading="lazy"
+      />
     </RouterLink>
     <div class="text">
       <h2>
@@ -35,29 +45,35 @@ article:hover {
 }
 
 .image {
+  /* The image does not take part in the layout, so a tall picture cannot stretch the square. */
+  position: relative;
   display: block;
   aspect-ratio: 1;
-  padding: 12px;
   background: var(--sunken);
 }
 
 img {
-  display: block;
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  inset: 12px;
+  width: calc(100% - 24px);
+  height: calc(100% - 24px);
   object-fit: contain;
   image-rendering: pixelated;
+}
+
+img.fine {
+  image-rendering: auto;
 }
 
 .text {
   padding: 12px;
   display: grid;
   gap: 2px;
+  overflow-wrap: anywhere;
 }
 
 h2 {
   font-size: 16px;
-  overflow-wrap: anywhere;
 }
 
 h2 a {

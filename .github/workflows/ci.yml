@@ -64,7 +64,7 @@ jobs:
       - name: The page and the example pictures are there
         run: |
           curl -fsS http://localhost:8090/ | grep '<title>Pixel Canvas</title>'
-          curl -fsS http://localhost:8090/api/pictures | grep '"total":15'
+          curl -fsS http://localhost:8090/api/pictures | grep '"total":18'
       - name: It stops cleanly
         run: |
           docker compose stop

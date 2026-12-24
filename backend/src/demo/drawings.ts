@@ -350,6 +350,114 @@ function heart(): Canvas {
   return canvas
 }
 
+function waterfall(): Canvas {
+  const canvas = new Canvas(40, 96, 0)
+  const water = { left: 13, right: 27, top: 18, pool: 76 }
+  canvas.shade((x, y) => dither([0x8fd3f4, 0xc9ecf5, 0xfdf3d8], y / 24, x, y))
+  // Rocks on both sides, with moss where they are flat
+  canvas.shade((x, y) => {
+    const edge = 15 + Math.sin(x / 5) * 2 + noise(x) * 2
+    if (y < edge) return null
+    const crack = noise(x >> 2, (y + (x >> 2) * 3) >> 3)
+    if (y < edge + 3) return noise(x, y) > 0.4 ? 0x5fa84a : 0x3f7d3a
+    return crack > 0.7 ? 0x4a4f63 : crack > 0.35 ? 0x5d637a : 0x3a3e50
+  })
+  canvas.shade((x, y) => {
+    const { left, right, top, pool } = water
+    const wobble = Math.round(Math.sin(y / 9) * 1.5)
+    if (y < top || y >= pool || x < left + wobble || x > right + wobble) return null
+    if (x === left + wobble || x === right + wobble) return 0x7cc4e8
+    const strand = noise(x, (y + x * 5) >> 4)
+    return strand > 0.66 ? 0xffffff : strand > 0.3 ? 0xc4e8f7 : 0x8fcdec
+  })
+  // The pool, with foam where the water comes down
+  canvas.shade((x, y) => (y >= water.pool ? dither([0x4fa3c7, 0x2c7da3, 0x1b5878], (y - water.pool) / 19, x, y) : null))
+  canvas.shade((x, y) => {
+    const distance = ((x - 20) / 13) ** 2 + ((y - water.pool) / 5) ** 2
+    return distance < 1 && noise(x, y) > distance * 0.9 ? 0xf4fcff : null
+  })
+  canvas.shade((x, y) => (y > water.pool + 5 && noise(x >> 2, y) > 0.84 ? 0xa5dcf0 : null))
+  // Ferns hang into the picture from both sides
+  for (const [x, y, side] of [
+    [0, 30, 1],
+    [39, 40, -1],
+    [0, 56, 1],
+    [39, 66, -1],
+  ] as const) {
+    for (let i = 0; i < 9; i++) {
+      const drop = Math.floor((i * i) / 12)
+      canvas.set(x + i * side, y + drop, 0x2f6b34)
+      if (i % 2 === 0) canvas.rect(x + i * side, y + drop - 2, 1, 5, 0x57a345)
+    }
+  }
+  return canvas
+}
+
+/** Very narrow, as a picture is allowed to be. */
+function beanstalk(): Canvas {
+  const canvas = new Canvas(12, 160, 0)
+  canvas.shade((x, y) => dither([0x1d2b5e, 0x3f6fb5, 0x8fcdf0, 0xd9f2fb], y / 150, x, y))
+  for (let i = 0; i < 12; i++) canvas.set(Math.floor(noise(i) * 12), Math.floor(noise(i, 1) * 30), 0xfff4c2)
+  for (const y of [44, 71, 97]) {
+    canvas.rect(y % 5, y, 7, 2, 0xffffff)
+    canvas.rect((y % 5) + 1, y - 1, 4, 1, 0xffffff)
+  }
+  canvas.rect(0, 152, 12, 8, 0x6b4a2b)
+  canvas.rect(0, 150, 12, 2, 0x57a345)
+  const middle = (y: number) => 5 + Math.round(Math.sin(y / 8) * 2)
+  for (let y = 12; y < 152; y++) {
+    canvas.rect(middle(y), y, 2, 1, 0x2f7d3a)
+    canvas.set(middle(y), y, 0x57b04a)
+  }
+  for (let y = 20; y < 146; y += 9) {
+    const isLeft = y % 2 === 0
+    const x = isLeft ? middle(y) - 3 : middle(y) + 2
+    canvas.rect(x, y, 3, 2, 0x7ccf5b)
+    canvas.rect(isLeft ? x : x + 1, y - 1, 2, 1, 0x57b04a)
+  }
+  canvas.sprite(2, 5, { p: 0xff7bac, w: 0xffffff, y: 0xffd34d }, [
+    '..pp.pp.',
+    '.ppwpwpp',
+    '..pyyp..',
+    '.ppwpwpp',
+    '..pp.pp.',
+  ])
+  return canvas
+}
+
+function nightTrain(): Canvas {
+  const canvas = new Canvas(200, 24, 0)
+  canvas.shade((x, y) => dither([0x0d1030, 0x242a5c, 0x4a4580], y / 20, x, y))
+  for (let i = 0; i < 40; i++) canvas.set(Math.floor(noise(i) * 200), Math.floor(noise(i, 1) * 9), 0xfff4c2)
+  canvas.shade((x, y) => (y > 13 - Math.sin(x / 17) * 3 - Math.sin(x / 6) * 1.5 ? 0x1a1c3f : null))
+  canvas.rect(0, 21, 200, 3, 0x15151f)
+  for (let x = 0; x < 200; x += 4) canvas.rect(x, 21, 2, 1, 0x6b5a4a)
+  for (let car = 0; car < 5; car++) {
+    const left = 12 + car * 30
+    canvas.rect(left, 9, 28, 10, car % 2 === 0 ? 0xb23a48 : 0x2f6f8f)
+    canvas.rect(left, 9, 28, 1, 0xf2e3c6)
+    canvas.rect(left + 28, 16, 2, 1, 0x05060f)
+    for (let window = 0; window < 5; window++) canvas.rect(left + 2 + window * 5, 11, 4, 4, 0xffd98a)
+    for (const wheel of [3, 7, 18, 22]) canvas.rect(left + wheel, 19, 3, 2, 0x05060f)
+  }
+  // The engine, with its light and some steam
+  canvas.rect(162, 12, 22, 7, 0x2b2f3a)
+  canvas.rect(162, 7, 8, 12, 0x3c4252)
+  canvas.rect(164, 9, 4, 3, 0xffd98a)
+  canvas.rect(178, 8, 3, 4, 0x2b2f3a)
+  canvas.rect(184, 14, 1, 3, 0xfff0b0)
+  for (const wheel of [164, 170, 177]) canvas.rect(wheel, 18, 4, 3, 0x05060f)
+  canvas.shade((x, y) => (x > 184 && Math.abs(y - 15) < (x - 184) / 4 && (x + y) % 2 === 0 ? 0xfff0b0 : null))
+  for (const [x, y, size] of [
+    [172, 4, 4],
+    [163, 2, 5],
+    [152, 1, 4],
+  ] as const) {
+    canvas.ellipse(x, y, size, size / 2, 0xc3ccd6)
+  }
+  return canvas
+}
+
 /** Oldest first. */
 export const DRAWINGS = [
   { name: 'Heart', author: 'mila', access: 'everyone', draw: heart },
@@ -359,11 +467,14 @@ export const DRAWINGS = [
   { name: 'Mandelbrot set', author: 'nikola', access: 'owner', draw: mandelbrot },
   { name: 'Strawberry', author: 'mila', access: 'invited', draw: strawberry },
   { name: 'Goldfish', author: 'mila', access: 'everyone', draw: goldfish },
+  { name: 'Night train', author: 'nikola', access: 'everyone', draw: nightTrain },
   { name: 'City at night', author: 'nikola', access: 'everyone', draw: cityAtNight },
   { name: 'Toadstool', author: 'tara', access: 'everyone', draw: toadstool },
   { name: 'Rainbow over the field', author: 'tara', access: 'everyone', draw: rainbowOverTheField },
   { name: 'Lighthouse', author: 'mila', access: 'invited', draw: lighthouse },
+  { name: 'Beanstalk', author: 'nikola', access: 'everyone', draw: beanstalk },
   { name: 'Ringed planet', author: 'nikola', access: 'owner', draw: ringedPlanet },
+  { name: 'Waterfall', author: 'tara', access: 'everyone', draw: waterfall },
   { name: 'Sleeping cat', author: 'mila', access: 'everyone', draw: sleepingCat },
   { name: 'Mountain lake', author: 'tara', access: 'everyone', draw: mountainLake },
   { name: 'Harbour at dusk', author: 'mila', access: 'everyone', draw: harbourAtDusk },
