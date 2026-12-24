@@ -28,6 +28,7 @@ The people in the pictures are invented. The example pictures are drawn by code,
   can watch, also without an account
 - **Gallery** with thumbnails, search, three orders and pages, and an overview of your own pictures and of those you
   are invited to
+- **Accounts**: changing the password, which also ends all other sessions, and deleting the account with its pictures
 - **Owners** can rename, resize and delete their pictures, also while others are drawing
 - **Export** as PNG, with up to 32 × 32 pixels per cell
 - Usable with the keyboard alone, and with a light and a dark theme
@@ -78,18 +79,19 @@ You need Docker with Compose. Nothing else has to be installed.
 
 Docker Compose reads these from `.env`. The server does not start without the required ones, and says which are missing.
 
-| Variable                     | Required                      | Purpose                                                                                                                                                        |
-| ---------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DB_PASSWORD`                | yes                           | Password of the database, set when the database is first created                                                                                               |
-| `DEMO_DATA`                  | no, `true`                    | Adds the example pictures, but only to an empty database                                                                                                       |
-| `DEMO_PASSWORD`              | no                            | Password of the example users. Without it, nobody can log in as them                                                                                           |
-| `WEB_ADDRESS`, `WEB_PORT`    | no, `127.0.0.1` and `8090`    | Where the application is available                                                                                                                             |
-| `APP_ORIGINS`                | no, localhost with `WEB_PORT` | The addresses that people type into the browser, such as `https://pixels.example.com`, separated by commas. Requests from pages of other addresses are refused |
-| `TRUSTED_PROXIES`            | no, `0`                       | How many proxies stand in front of the application                                                                                                             |
-| `MAX_PICTURES_PER_USER`      | no, `100`                     |                                                                                                                                                                |
-| `MAX_REGISTRATIONS_PER_HOUR` | no, `20`                      | Per address                                                                                                                                                    |
+| Variable                     | Required                      | Purpose                                                                                                                                                  |
+| ---------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DB_PASSWORD`                | yes                           | Password of the database, set when the database is first created                                                                                         |
+| `DEMO_DATA`                  | no, `true`                    | Adds the example pictures, but only to an empty database                                                                                                 |
+| `DEMO_PASSWORD`              | no                            | Password of the example users. Without it, nobody can log in as them. Whoever knows it can also change it or delete these users                          |
+| `WEB_ADDRESS`, `WEB_PORT`    | no, `127.0.0.1` and `8090`    | Where the application is available                                                                                                                       |
+| `APP_ORIGINS`                | no, localhost with `WEB_PORT` | All addresses that people type into the browser, such as `https://pixels.example.com`, separated by commas. On other addresses nobody can log in or draw |
+| `TRUSTED_PROXIES`            | no, `0`                       | How many proxies stand in front of the application                                                                                                       |
+| `MAX_PICTURES_PER_USER`      | no, `100`                     |                                                                                                                                                          |
+| `MAX_REGISTRATIONS_PER_HOUR` | no, `20`                      | Per address                                                                                                                                              |
 
-To try it on a phone in the same network, set `WEB_ADDRESS=0.0.0.0` and `APP_ORIGINS=http://<address of the computer>:8090`.
+To try it on a phone in the same network, set `WEB_ADDRESS=0.0.0.0` and
+`APP_ORIGINS=http://localhost:8090,http://<address of the computer>:8090`.
 
 ## How live drawing works
 
@@ -102,30 +104,37 @@ The goal is that everybody ends with the same picture, whatever the order and th
    confirmed picture and shows its own unconfirmed changes on top. When they come back with a number, they move to their
    place in the order, which is the same for all.
 3. **Undo leaves out an action** instead of painting over it. The latest changes are kept as layers above a fixed base,
-   so what others did below or above appears unchanged. About the last 1000 changes can be undone, also after a reload.
+   so what others did below or above appears unchanged. Several hundred of the latest strokes can be undone, at most
+   1000, also after a reload. When that is used up, the oldest strokes of whoever takes up the most space become
+   permanent, so nobody can use up the undo of the others.
 4. **After an interruption** the browser says which number it saw last and gets only what it missed. Its own changes are
    numbered as well, so the server recognises those that it already has.
 5. **Changes are saved** two seconds after the first one, when the last person leaves and when the server stops. Browsers
    keep their own changes until the server says that they are in the database. If the server crashes, they send them again.
+   If the connection to the database breaks while it confirms, the server recognises its own work and goes on.
 
 Only changes travel, not whole pictures. The complete picture is sent once, when somebody opens it or has missed too
 much. The test in `backend/test/convergence.test.ts` runs the real code of both sides through random sequences of
-actions by five windows, with delays, lost connections, restarts, crashes and resizing in between.
+actions by five windows, with delays, lost connections, restarts, crashes, lost answers of the database and resizing in
+between.
 
 ## Security
 
 - Passwords are hashed with Argon2id. After 5 failed logins for an account from one address, 30 from one address or 50
   for one account, further attempts are refused for 15 minutes.
 - A login is a random token in a cookie that scripts and other websites cannot use. The database contains only its hash.
-  It never appears in an address, and logging out ends it at once, also for open pictures.
+  It never appears in an address, and logging out ends it at once, also for open pictures. A new password ends all other
+  logins.
 - The server checks the rights for every request and for every single change. A right that is withdrawn ends immediately.
 - Requests and WebSocket connections from other websites are refused.
-- Everything that comes in is checked and limited: size and number of messages, connections, people per picture (50), size
-  and number of pictures.
+- Everything that comes in is checked and limited: size and number of messages, connections, size and number of pictures.
+- A picture has places for 50 people who draw and for 50 visitors, of whom 20 can come from one address. The owner always
+  gets in, so nobody can be kept out of their own picture by a crowd.
 - A content security policy allows only files of the application itself.
 
 For public use, put a proxy with HTTPS in front, set `APP_ORIGINS` to the `https://` address and `TRUSTED_PROXIES=1`. The
-proxy has to pass on WebSockets. Cookies are then limited to HTTPS.
+proxy has to pass on WebSockets. Cookies are then limited to HTTPS. When the proxy or the database starts later than the
+application, nothing has to be done: the server waits for the database for ten seconds, and Docker starts it again.
 
 ## Development
 
@@ -146,11 +155,11 @@ for development keeps its data only in memory. `docker compose -f compose.dev.ya
 
 Both kinds need the database from above, and create their own databases in it.
 
-| Command            | What it covers                                                                                                                                                                                                                        |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm test`         | 202 tests: the drawing model compared with a simple one, the simulation described above, the server with a real PostgreSQL including rights, limits and restarts, and the pages                                                       |
-| `npm run test:e2e` | 45 browser tests at desktop and phone width: two people drawing at the same time, every tool, touch gestures, lost connections, a restart of the server, rights, and accessibility. Run `npx playwright install chromium` once before |
-| `npm run lint`     | ESLint, Prettier and the type checks                                                                                                                                                                                                  |
+| Command            | What it covers                                                                                                                                                                                                                                  |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm test`         | 249 tests: the drawing model compared with a simple one, the simulation described above, the server with a real PostgreSQL including rights, limits and restarts, and the pages                                                                 |
+| `npm run test:e2e` | 63 browser tests at desktop and phone width: two people drawing at the same time, every tool, touch gestures, lost connections, a restart of the server, rights, accounts, and accessibility. Run `npx playwright install chromium` once before |
+| `npm run lint`     | ESLint, Prettier and the type checks                                                                                                                                                                                                            |
 
 GitHub Actions runs all of them, and also starts the application with Docker as described above.
 
@@ -158,7 +167,9 @@ GitHub Actions runs all of them, and also starts the application with Docker as 
 
 - One server process holds the open pictures in memory, so the application cannot be spread over several servers.
 - All pictures are public to look at. Only drawing can be restricted.
-- There are no e-mail addresses, so a forgotten password cannot be reset, and passwords and names cannot be changed.
+- There are no e-mail addresses, so a forgotten password cannot be reset. Names cannot be changed.
+- Undo is personal. The owner cannot take back what somebody else has drawn, or shut out a single person, but only limit
+  drawing to invited people. For a picture that matters, invite people instead of letting everybody draw.
 - Resizing a picture makes everything before it permanent, so it can no longer be undone.
 - Changes that were made while the connection was lost exist only in that window. The page asks before it is closed with
   the mouse or keyboard, but phones can close pages without asking.
@@ -168,3 +179,7 @@ GitHub Actions runs all of them, and also starts the application with Docker as 
   to come from the same address, and share the limits per address.
 - There is no moderation, and no backup of the database.
 - It was tested in Chromium. Safari and Firefox should work, but are not part of the tests.
+
+## Licence
+
+© Luka Savic. The code is published to be read. It has no open source licence, so please ask before using it elsewhere.

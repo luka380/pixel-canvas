@@ -27,6 +27,7 @@ const done = ref('')
 
 const hint = `At least ${min} characters.`
 const errors = computed(() => ({
+  ...(checked.value && !current.value && { current: 'Your current password is needed.' }),
   ...(checked.value && password.value.length < min && { password: hint }),
   ...(checked.value && password.value !== repeated.value && { repeated: 'The passwords are not the same.' }),
 }))
@@ -98,6 +99,7 @@ async function remove(): Promise<void> {
         type="password"
         autocomplete="current-password"
         :maxlength="max"
+        :error="errors.current"
       />
       <FormField
         v-model="password"
