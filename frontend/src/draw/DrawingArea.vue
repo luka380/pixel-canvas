@@ -436,6 +436,9 @@ canvas.quiet:focus-visible {
   font-size: 12px;
   font-weight: 600;
   color: #fff;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

@@ -18,19 +18,25 @@ export function serve(answer: Answer): string[] {
   return asked
 }
 
-/** Opens the whole application at an address, as somebody or as a visitor. */
-export async function open(path: string, username?: string): Promise<HTMLElement> {
+let opened: ReturnType<typeof createApp> | null = null
+
+/** Opens the whole application at an address, as somebody or as a visitor, or before the server has said who it is. */
+export async function open(path: string, username?: string, known = true): Promise<HTMLElement> {
+  opened?.unmount()
   document.body.innerHTML = '<div id="app"></div>'
   history.replaceState(null, '', path)
   const pinia = createPinia()
   setActivePinia(pinia)
   const app = createApp(App as Component)
   app.use(pinia)
-  useSession().user = username ? { id: username, username } : null
+  const session = useSession()
+  session.set(username ? { id: username, username } : null)
+  session.known = known
   const router = createAppRouter()
   app.use(router)
   await router.isReady()
   app.mount('#app')
+  opened = app
   await settle()
   return document.body
 }

@@ -33,6 +33,7 @@ ul {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -49,11 +50,13 @@ li {
 }
 
 .name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .muted {
+  flex: none;
   font-size: 14px;
 }
 </style>

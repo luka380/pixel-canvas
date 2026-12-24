@@ -49,7 +49,9 @@ dialog::backdrop {
 .content {
   padding: 20px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
+  overflow-wrap: anywhere;
 }
 
 .head {

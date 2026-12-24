@@ -6,7 +6,7 @@ import { api, messageOf, type PictureQuery } from '../api'
 import PictureGrid from './PictureGrid.vue'
 
 /** Pictures with search, order and pages. All of it is part of the address, so it can be shared and survives "back". */
-const props = defineProps<{ only: Pick<PictureQuery, 'author' | 'invited'> }>()
+const props = defineProps<{ only: Pick<PictureQuery, 'author' | 'invited' | 'mine'> }>()
 defineSlots<{ default?(props: { picture: PictureDto }): unknown; empty(): unknown }>()
 
 const SORT_LABELS: Record<SortOrder, string> = {
@@ -24,7 +24,7 @@ const loading = ref(false)
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 const search = computed(() => text(route.query.search).slice(0, LIMITS.searchText))
 const sort = computed(() => SORT_ORDERS.find((order) => order === route.query.sort) ?? 'changed')
-const page = computed(() => Math.max(1, Math.floor(Number(route.query.page)) || 1))
+const page = computed(() => Math.min(LIMITS.page, Math.max(1, Math.floor(Number(route.query.page)) || 1)))
 const typed = ref(search.value)
 watch(search, (value) => (typed.value = value))
 
@@ -33,7 +33,12 @@ async function load(): Promise<void> {
   const mine = ++latest
   loading.value = true
   try {
-    const answer = await api.pictures({ ...props.only, search: search.value, sort: sort.value, page: page.value })
+    const answer = await api.pictures({
+      ...props.only,
+      ...(search.value && { search: search.value }),
+      sort: sort.value,
+      page: page.value,
+    })
     // An older answer must not replace a newer one.
     if (mine !== latest) return
     result.value = answer
@@ -51,7 +56,7 @@ function show(change: Record<string, string | undefined>): Promise<unknown> {
   return router.push({ query: { ...route.query, page: undefined, ...change } })
 }
 
-watch([() => props.only.author, () => props.only.invited, search, sort, page], load, { immediate: true })
+watch([() => props.only.author, search, sort, page], load, { immediate: true })
 defineExpose({ reload: load })
 </script>
 

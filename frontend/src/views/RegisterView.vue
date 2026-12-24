@@ -1,18 +1,16 @@
 <script setup lang="ts">
 import { LIMITS } from '@pixel-canvas/shared'
 import { computed, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { messageOf } from '../api'
 import FormField from '../components/FormField.vue'
 import PixelText from '../components/PixelText.vue'
-import { nextPage } from '../router'
 import { useSession } from '../stores/session'
 
 const { username: nameLimits, password: passwordLimits } = LIMITS
 
 const session = useSession()
 const route = useRoute()
-const router = useRouter()
 const username = ref('')
 const password = ref('')
 const repeated = ref('')
@@ -40,7 +38,7 @@ async function register(): Promise<void> {
   busy.value = true
   try {
     await session.register(username.value, password.value)
-    await router.push(nextPage(route.query.next))
+    // The router goes on to the page that was asked for.
   } catch (error) {
     failure.value = messageOf(error)
   } finally {

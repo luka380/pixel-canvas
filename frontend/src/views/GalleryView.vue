@@ -11,7 +11,7 @@ const author = computed(() => (typeof route.query.author === 'string' ? route.qu
 <template>
   <div class="page">
     <h1><PixelText text="Gallery" /></h1>
-    <p v-if="author">
+    <p v-if="author" class="who">
       Pictures by <strong>{{ author }}</strong>. <RouterLink to="/gallery">Show everybody</RouterLink>
     </p>
     <PictureList :only="author ? { author } : {}">
@@ -21,3 +21,9 @@ const author = computed(() => (typeof route.query.author === 'string' ? route.qu
     </PictureList>
   </div>
 </template>
+
+<style scoped>
+.who {
+  overflow-wrap: anywhere;
+}
+</style>

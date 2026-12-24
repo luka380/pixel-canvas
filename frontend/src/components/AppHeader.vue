@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
-import { messageOf } from '../api'
+import { api, messageOf } from '../api'
 import { useSession } from '../stores/session'
 import { useToasts } from '../stores/toasts'
 import PixelText from './PixelText.vue'
@@ -12,8 +12,10 @@ const router = useRouter()
 
 async function logout(): Promise<void> {
   try {
-    await session.logout()
+    await api.logout()
+    // First away from a page that asks for a login.
     await router.push('/')
+    session.set(null)
   } catch (error) {
     toasts.show(messageOf(error), 'error')
   }
@@ -35,10 +37,10 @@ async function logout(): Promise<void> {
       <div class="account">
         <ThemeButton />
         <template v-if="session.user">
-          <span class="name" title="Logged in">{{ session.user.username }}</span>
+          <RouterLink class="name" to="/account" title="Your account">{{ session.user.username }}</RouterLink>
           <button class="button" type="button" @click="logout">Log out</button>
         </template>
-        <template v-else>
+        <template v-else-if="session.known">
           <RouterLink class="button" to="/login">Log in</RouterLink>
           <RouterLink class="button primary" to="/register">Register</RouterLink>
         </template>
@@ -97,10 +99,19 @@ nav a.router-link-active {
 }
 
 .name {
+  padding: 8px 0;
   font-weight: 600;
+  color: var(--ink);
   max-width: 16ch;
   overflow: hidden;
   text-overflow: ellipsis;
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-decoration-thickness: 2px;
+}
+
+.name:hover {
+  text-decoration-color: var(--accent);
 }
 
 @media (max-width: 719px) {

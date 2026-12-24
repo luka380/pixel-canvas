@@ -15,6 +15,7 @@ import { type Tool, usePainting } from '../draw/painting'
 import { personColor } from '../draw/palette'
 import PeopleList from '../draw/PeopleList.vue'
 import SettingsDialog from '../draw/SettingsDialog.vue'
+import { keyOf } from '../draw/shortcuts'
 import ToolBar from '../draw/ToolBar.vue'
 import { useSession } from '../stores/session'
 import { useToasts } from '../stores/toasts'
@@ -30,7 +31,7 @@ const live = useLivePicture(id, session.user?.id ?? null, () => {
 })
 const painting = usePainting(live.drawing, live.changed)
 // Refs have to be on the top level to be used directly in the template.
-const { state, picture, people, you, version, document: drawing, canDraw, unsaved, canUndo, canRedo } = live
+const { state, picture, people, you, version, document: drawing, canDraw, unsaved, canUndo, canRedo, isFull } = live
 const { tool, color, brush, recent } = painting
 
 const area = useTemplateRef<InstanceType<typeof DrawingArea>>('area')
@@ -48,6 +49,7 @@ const cursors = computed(() =>
 const presentCount = computed(() => people.value.filter((person) => person.name).length)
 
 const saving = computed(() => {
+  if (isFull.value) return { text: 'Full, trying again', kind: 'offline' }
   if (state.value === 'connecting') return { text: 'Connecting…', kind: 'offline' }
   if (state.value === 'offline') {
     return { text: unsaved.value > 0 ? 'Offline, changes are kept here' : 'Offline, trying again', kind: 'offline' }
@@ -60,9 +62,13 @@ const ending = computed(() => {
   if (state.value !== 'ended') return null
   switch (live.closeCode.value) {
     case CLOSE.notFound:
-      return { title: 'This picture does not exist', text: 'It was deleted, or the address is wrong.' }
-    case CLOSE.signedOut:
-      return { title: 'You are logged out', text: 'Log in again to go on drawing.' }
+      if (!picture.value)
+        return { title: 'This picture does not exist', text: 'It was deleted, or the address is wrong.' }
+      return { title: 'This picture was deleted', text: `${picture.value.owner} has just deleted it for everybody.` }
+    case CLOSE.signedOut: {
+      const lost = live.lostChanges.value ? 'Your last changes could not be saved any more. ' : ''
+      return { title: 'You are logged out', text: `${lost}Log in again to go on drawing.` }
+    }
     default:
       return { title: 'The connection was closed', text: 'Reload the page to go on.' }
   }
@@ -71,9 +77,20 @@ const ending = computed(() => {
 watch(picture, (info) => {
   if (info) document.title = `${info.name} · Pixel Canvas`
 })
-watch(ending, (value) => {
-  if (value && live.closeCode.value === CLOSE.signedOut) session.user = null
+watch(ending, async (value) => {
+  if (!value) return
+  if (dialog.value === 'settings' || dialog.value === 'people') dialog.value = null
+  if (live.closeCode.value !== CLOSE.signedOut) return
+  session.set(null)
+  // Somebody else can have logged in since, in another tab.
+  await session.load()
 })
+if (session.user) {
+  watch(
+    () => session.user,
+    (user) => user || live.signOut(),
+  )
+}
 
 function clear(): void {
   painting.clear()
@@ -103,7 +120,7 @@ const TOOL_KEYS: Record<string, Tool> = { p: 'pencil', b: 'pencil', e: 'eraser',
 function shortcut(event: KeyboardEvent): void {
   const target = event.target as HTMLElement
   if (dialog.value || target.matches('input:not([type=range]), select, textarea')) return
-  const key = event.key.toLowerCase()
+  const key = keyOf(event)
   if (event.ctrlKey || event.metaKey) {
     if (key === 'z' && !event.shiftKey && canUndo.value) painting.undo()
     else if ((key === 'y' || (key === 'z' && event.shiftKey)) && canRedo.value) painting.redo()
@@ -224,6 +241,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', shortcut))
         @end="painting.end"
         @hover="live.moveCursor"
       />
+      <div v-else-if="isFull" class="area waiting" role="status">
+        <h2>This picture is full</h2>
+        <p v-if="session.user">
+          Too many people have it open at the moment, or you have it open in too many windows. You get in as soon as
+          there is a place.
+        </p>
+        <p v-else>
+          Too many visitors are watching at the moment. You get in as soon as there is a place. People who may draw here
+          have places of their own, so
+          <RouterLink :to="{ path: '/login', query: { next: route.fullPath } }">log in</RouterLink> if you are one of
+          them.
+        </p>
+      </div>
       <p v-else class="area waiting muted">Loading the picture…</p>
 
       <aside :class="{ open: showsColors && canDraw }">
@@ -308,6 +338,9 @@ h1 {
 .title p {
   font-size: 13px;
   line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .saving {
@@ -350,12 +383,17 @@ h1 {
 
 .waiting {
   place-self: center;
+  max-width: 48ch;
+  padding: 20px;
+  display: grid;
+  gap: 12px;
 }
 
 aside {
   grid-area: side;
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 24px;
   background: var(--surface);
@@ -431,6 +469,29 @@ aside h2 {
 
   .theme {
     display: none;
+  }
+}
+
+/* A phone that is held sideways: everything beside the picture, because height is what is missing. */
+@media (max-height: 500px) and (min-width: 600px) {
+  .layout {
+    grid-template: 'header header header' auto 'tools area side' minmax(0, 1fr) / auto minmax(0, 1fr) auto;
+  }
+
+  header {
+    padding: 2px 8px;
+  }
+
+  .tools {
+    border-top: 0;
+    border-right: 2px solid var(--line);
+  }
+
+  aside {
+    width: 264px;
+    max-height: none;
+    border-top: 0;
+    border-left: 2px solid var(--line);
   }
 }
 </style>

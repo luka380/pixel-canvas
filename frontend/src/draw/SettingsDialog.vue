@@ -19,11 +19,14 @@ const guest = ref('')
 const errors = ref<Record<string, string>>({})
 const done = ref<Record<string, string>>({})
 
-function show(details: PictureDetailsDto): void {
+/** Shows the new state. Only the fields of this part change, because something can be typed into the others. */
+function show(part: string, details: PictureDetailsDto): void {
   picture.value = details
-  name.value = details.name
-  access.value = details.access
-  size.value = { width: details.width, height: details.height }
+  if (part === 'all' || part === 'rights') {
+    name.value = details.name
+    access.value = details.access
+  }
+  if (part === 'all' || part === 'size') size.value = { width: details.width, height: details.height }
 }
 
 /** Runs a change, shows the new state, and an error next to where it belongs. */
@@ -31,7 +34,7 @@ async function run(part: string, message: string, change: () => Promise<PictureD
   errors.value = {}
   done.value = {}
   try {
-    show(await change())
+    show(part, await change())
     done.value = { [part]: message }
   } catch (error) {
     errors.value = { [part]: messageOf(error) }
@@ -145,5 +148,6 @@ li {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
 }
 </style>

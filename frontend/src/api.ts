@@ -50,6 +50,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export interface PictureQuery {
   search?: string
   author?: string
+  mine?: boolean
   invited?: boolean
   sort?: SortOrder
   page?: number
@@ -65,9 +66,12 @@ export const api = {
   register: (username: string, password: string) =>
     request<{ user: UserDto }>('POST', '/auth/register', { username, password }),
   logout: () => request<undefined>('POST', '/auth/logout'),
+  changePassword: (current: string, password: string) =>
+    request<undefined>('PUT', '/auth/password', { current, password }),
+  deleteAccount: (password: string) => request<undefined>('DELETE', '/auth/me', { password }),
 
   pictures(query: PictureQuery): Promise<PicturePageDto> {
-    const given = Object.entries(query).filter(([, value]) => value)
+    const given = Object.entries(query).filter(([, value]) => value !== undefined)
     return request('GET', `/pictures?${new URLSearchParams(given.map(([key, value]) => [key, String(value)]))}`)
   },
   picture: (id: string) => request<PictureDetailsDto>('GET', picturePath(id)),

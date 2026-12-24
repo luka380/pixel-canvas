@@ -1,4 +1,5 @@
 import {
+  CLOSE,
   type ConnectionState,
   LiveConnection,
   LiveDrawing,
@@ -25,6 +26,10 @@ export function useLivePicture(id: string, user: string | null, onRejected: () =
   const drawing = new LiveDrawing(randomId(), user)
   const state = ref<ConnectionState>('connecting')
   const closeCode = ref(0)
+  /** The server had no place at the last attempt. */
+  const isFull = ref(false)
+  /** Set when the page had to stop although some of the own changes had not arrived. */
+  const lostChanges = ref(false)
   const picture = shallowRef<PictureInfo | null>(null)
   const people = shallowRef<Person[]>([])
   const cursors = shallowRef<ReadonlyMap<string, Position>>(new Map())
@@ -70,6 +75,8 @@ export function useLivePicture(id: string, user: string | null, onRejected: () =
     onState(next, code) {
       state.value = next
       closeCode.value = code
+      if (next !== 'connecting') isFull.value = code === CLOSE.full
+      if (next === 'ended') lostChanges.value = drawing.hasUnconfirmed
     },
     onMessage,
   })
@@ -91,6 +98,15 @@ export function useLivePicture(id: string, user: string | null, onRejected: () =
     void version.value
     return canDraw.value && drawing.canRedo
   })
+
+  /** For somebody who is not logged in any more. */
+  function signOut(): void {
+    if (state.value === 'ended') return
+    connection.stop()
+    lostChanges.value = drawing.hasUnconfirmed
+    closeCode.value = CLOSE.signedOut
+    state.value = 'ended'
+  }
 
   const retry = () => connection.retryNow()
   /** Sends the last changes, and returns whether some would be lost because there is no connection. */
@@ -117,6 +133,9 @@ export function useLivePicture(id: string, user: string | null, onRejected: () =
     drawing,
     state,
     closeCode,
+    isFull,
+    lostChanges,
+    signOut,
     picture,
     people,
     cursors,

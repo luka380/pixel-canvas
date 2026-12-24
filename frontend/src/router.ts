@@ -1,5 +1,7 @@
-import { createRouter, createWebHistory, type Router } from 'vue-router'
+import { watch } from 'vue'
+import { createRouter, createWebHistory, type RouteLocationNormalized, type Router } from 'vue-router'
 import { useSession } from './stores/session'
+import AccountView from './views/AccountView.vue'
 import GalleryView from './views/GalleryView.vue'
 import HomeView from './views/HomeView.vue'
 import LoginView from './views/LoginView.vue'
@@ -35,6 +37,7 @@ export function createAppRouter(): Router {
         component: MyPicturesView,
         meta: { title: 'My pictures', only: 'members' },
       },
+      { path: '/account', name: 'account', component: AccountView, meta: { title: 'Your account', only: 'members' } },
       { path: '/new', name: 'new', component: NewPictureView, meta: { title: 'New picture', only: 'members' } },
       {
         path: '/pictures/:id',
@@ -48,11 +51,19 @@ export function createAppRouter(): Router {
     ],
   })
 
-  router.beforeEach((to) => {
-    const { user } = useSession()
-    if (to.meta.only === 'members' && !user) return { name: 'login', query: { next: to.fullPath } }
-    if (to.meta.only === 'visitors' && user) return nextPage(to.query.next)
-    return true
+  const session = useSession()
+  /** The page to show instead, for somebody who has just logged in or out. */
+  function otherPage({ meta, fullPath, query }: RouteLocationNormalized) {
+    if (!session.known) return null
+    if (meta.only === 'members' && !session.user) return { name: 'login', query: { next: fullPath } }
+    if (meta.only === 'visitors' && session.user) return nextPage(query.next)
+    return null
+  }
+  router.beforeEach((to) => otherPage(to) ?? true)
+  // A session can also end or begin while a page is open, for example in another tab.
+  watch([() => session.known, () => session.user?.id], () => {
+    const page = otherPage(router.currentRoute.value)
+    if (page) void router.replace(page)
   })
   router.afterEach((to) => {
     document.title = `${to.meta.title} · Pixel Canvas`

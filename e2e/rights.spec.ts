@@ -1,3 +1,4 @@
+import { WebSocket } from 'ws'
 import { expect, test } from './support.js'
 
 test('the owner decides who may draw', async ({ person, visitor }) => {
@@ -62,5 +63,30 @@ test('the owner changes the size and deletes the picture while others look at it
   await ana.page.getByRole('button', { name: 'Delete this picture' }).click()
   await ana.page.getByRole('button', { name: 'Delete picture' }).click()
   await expect(ana.page).toHaveURL(/\/my-pictures$/)
-  await expect(ben.page.getByRole('heading', { name: 'This picture does not exist' })).toBeVisible()
+  await expect(ben.page.getByRole('heading', { name: 'This picture was deleted' })).toBeVisible()
+})
+
+test('a full picture says so to visitors, and has a place for the owner', async ({ person, visitor }) => {
+  const ana = await person('ana')
+  const url = await ana.add('Crowded', 16, 16)
+  const address = `${ana.origin.replace('http', 'ws')}/api/live?picture=${url.split('/').at(-1)}`
+  const crowd = await Promise.all(
+    Array.from({ length: 20 }, async () => {
+      const socket = new WebSocket(address, { origin: ana.origin })
+      await new Promise((resolve) => socket.on('open', resolve))
+      const welcomed = new Promise((resolve) => socket.once('message', resolve))
+      socket.send(JSON.stringify({ type: 'hello', client: crypto.randomUUID(), epoch: null, rev: 0 }))
+      await welcomed
+      return socket
+    }),
+  )
+  await visitor.goto(url)
+  await expect(visitor.getByRole('heading', { name: 'This picture is full' })).toBeVisible()
+  await ana.open(url)
+  await ana.color('#ff0000')
+  await ana.draw([1, 1], [5, 1])
+  await ana.saved()
+  crowd[0]!.close()
+  await expect(visitor.getByRole('application')).toBeVisible({ timeout: 15_000 })
+  for (const socket of crowd) socket.close()
 })

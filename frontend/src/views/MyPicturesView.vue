@@ -6,16 +6,14 @@ import DeleteDialog from '../components/DeleteDialog.vue'
 import PictureList from '../components/PictureList.vue'
 import PixelText from '../components/PixelText.vue'
 import RenameDialog from '../components/RenameDialog.vue'
-import { useSession } from '../stores/session'
 
-const session = useSession()
 const route = useRoute()
 const list = ref<InstanceType<typeof PictureList>>()
 const renaming = ref<PictureDto | null>(null)
 const deleting = ref<PictureDto | null>(null)
 
 const showsInvited = computed(() => route.query.show === 'invited')
-const only = computed(() => (showsInvited.value ? { invited: true } : { author: session.user?.username ?? '' }))
+const only = computed(() => (showsInvited.value ? { invited: true } : { mine: true }))
 </script>
 
 <template>

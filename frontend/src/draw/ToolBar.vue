@@ -130,4 +130,19 @@ const LABELS: Record<Tool, string> = {
     max-width: 72px;
   }
 }
+
+/* A phone that is held sideways */
+@media (max-height: 500px) and (min-width: 600px) {
+  .bar {
+    display: grid;
+    grid-template-columns: repeat(2, 48px);
+    align-content: start;
+    padding: 6px;
+    gap: 4px;
+  }
+
+  .gap {
+    display: none;
+  }
+}
 </style>

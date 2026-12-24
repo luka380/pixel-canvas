@@ -37,6 +37,103 @@ describe('pages for members', () => {
   })
 })
 
+describe('a session that has ended', () => {
+  const ended = { status: 401, body: { code: 'NOT_SIGNED_IN', message: 'Log in first.' } }
+
+  it('leads from the own pictures to the login, and never shows those of everybody', async () => {
+    let isOver = false
+    const asked = serve(() => (isOver ? ended : page(['Boat'])))
+    const body = await open('/my-pictures', 'mila')
+    expect(asked).toEqual(['GET /api/pictures?mine=true&sort=changed&page=1'])
+    isOver = true
+    button('Rename Boat').click()
+    await settle()
+    body.querySelector('dialog form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    expect(location.pathname + location.search).toBe('/login?next=/my-pictures')
+    expect(body.querySelectorAll('article')).toHaveLength(0)
+  })
+
+  it.each(['/new', '/account', '/my-pictures?show=invited'])('is noticed on %s when coming back', async (path) => {
+    let isOver = false
+    serve((asked) =>
+      asked.endsWith('/me') ? { body: { user: isOver ? null : { id: 'mila', username: 'mila' } } } : page([]),
+    )
+    await open(path, 'mila')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(location.pathname + location.search).toBe(path)
+    isOver = true
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(location.pathname).toBe('/login')
+  })
+})
+
+describe('a server that does not answer', () => {
+  it('is not taken for the end of the session', async () => {
+    let works = false
+    serve((path) => {
+      if (!works) return { status: 500, body: { code: 'INTERNAL_ERROR', message: 'It broke.' } }
+      return path.endsWith('/me') ? { body: { user: { id: 'mila', username: 'mila' } } } : page(['Boat'])
+    })
+    const body = await open('/my-pictures', undefined, false)
+    expect(location.pathname).toBe('/my-pictures')
+    expect(body.textContent).toContain('The server cannot be reached at the moment.')
+    expect(body.textContent).not.toContain('Log in')
+    works = true
+    button('Try again').click()
+    await settle()
+    expect(location.pathname).toBe('/my-pictures')
+    expect(body.textContent).toContain('Boat')
+  })
+})
+
+describe('the account', () => {
+  it('checks a new password before sending it, and says what has happened', async () => {
+    const asked = serve(() => ({ status: 204 }))
+    const body = await open('/account', 'mila')
+    type('Current password', 'the old one')
+    type('New password', 'short')
+    type('New password again', 'other')
+    button('Change password').click()
+    await settle()
+    expect(body.querySelectorAll('[aria-invalid=true]')).toHaveLength(2)
+    expect(asked).toEqual([])
+    type('New password', 'long enough')
+    type('New password again', 'long enough')
+    button('Change password').click()
+    await settle()
+    expect(asked).toEqual(['PUT /api/auth/password'])
+    expect(body.textContent).toContain('All other devices are logged out.')
+  })
+
+  it('says how many pictures are deleted with it, and asks for the password', async () => {
+    let password = ''
+    const asked = serve((_path, { method, body }) => {
+      if (method !== 'DELETE') return page(['Boat', 'Cat'])
+      password = (JSON.parse(body as string) as { password: string }).password
+      return password === 'right' ? { status: 204 } : { status: 403, body: { code: 'WRONG_PASSWORD', message: 'No.' } }
+    })
+    const body = await open('/account', 'mila')
+    button('Delete my account').click()
+    await settle()
+    expect(body.querySelector('dialog')!.textContent).toContain('your 2 pictures')
+    const confirm = async (text: string) => {
+      type('Your password', text)
+      body.querySelector('dialog form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+      await settle()
+    }
+    await confirm('wrong')
+    expect(body.querySelector('dialog')!.textContent).toContain('No.')
+    await confirm('right')
+    expect(asked).toContain('DELETE /api/auth/me')
+    expect(location.pathname).toBe('/')
+    expect(body.textContent).toContain('Your account is deleted.')
+    expect(body.textContent).toContain('Log in')
+  })
+})
+
 describe('the gallery', () => {
   it('asks for what the address says, and keeps it when changing pages', async () => {
     const asked = serve(() => page(['Boat'], 3, 2))
@@ -63,6 +160,14 @@ describe('the gallery', () => {
   it('goes to the last page when the asked one is gone', async () => {
     serve((path) => (path.includes('page=3') ? page([], 2, 3) : page(['Boat'], 2, 2)))
     const body = await open('/gallery?page=3')
+    expect(location.search).toBe('?page=2')
+    expect(body.textContent).toContain('Boat')
+  })
+
+  it('also does so when the number is higher than any page can have', async () => {
+    const asked = serve((path) => (path.includes('page=100000') ? page([], 2, 100_000) : page(['Boat'], 2, 2)))
+    const body = await open('/gallery?page=9999999')
+    expect(asked[0]).toContain('page=100000')
     expect(location.search).toBe('?page=2')
     expect(body.textContent).toContain('Boat')
   })

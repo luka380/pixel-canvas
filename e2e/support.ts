@@ -69,18 +69,29 @@ export class Person {
   private constructor(
     readonly page: Page,
     readonly name: string,
+    readonly origin: string,
   ) {}
 
   static async create(browser: Browser, options: BrowserContextOptions, prefix: string): Promise<Person> {
     const context = await browser.newContext(options)
     const page = await context.newPage()
-    const name = `${prefix}-${process.pid}-${++count}`
+    const name = `${prefix}-${process.pid}-${++count}`.slice(-24)
     const response = await context.request.post('/api/auth/register', {
       data: { username: name, password: PASSWORD },
       headers: { origin: options.baseURL! },
     })
     expect(response.status()).toBe(201)
-    return new Person(page, name)
+    return new Person(page, name, options.baseURL!)
+  }
+
+  /** Creates a picture without the interface, and stays on the current page. Returns its address. */
+  async add(name: string, width: number, height: number): Promise<string> {
+    const response = await this.page.context().request.post('/api/pictures', {
+      data: { name, width, height, access: 'everyone' },
+      headers: { origin: this.origin },
+    })
+    expect(response.status()).toBe(201)
+    return `/pictures/${((await response.json()) as { id: string }).id}`
   }
 
   /** Creates a picture through the interface and stays on it. Returns its address. */
