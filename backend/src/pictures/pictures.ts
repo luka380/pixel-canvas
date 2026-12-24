@@ -149,13 +149,18 @@ export class Pictures {
     return members.map((member) => member.user)
   }
 
-  addMember(pictureId: string, userId: string): Promise<void> {
+  /** Returns false when the account was deleted in the meantime. */
+  addMember(pictureId: string, userId: string): Promise<boolean> {
     return this.database.transaction(async (manager) => {
-      await manager.findOneOrFail(Picture, { where: { id: pictureId }, lock: { mode: 'pessimistic_write' } })
+      // The person first, in the same order as when an account is deleted. Both stay until the end.
+      if (!(await manager.findOne(User, { where: { id: userId }, lock: { mode: 'pessimistic_read' } }))) return false
+      const picture = { where: { id: pictureId }, lock: { mode: 'pessimistic_write' } } as const
+      if (!(await manager.findOne(Picture, picture))) throw notFound()
       if ((await manager.countBy(Member, { pictureId })) >= LIMITS.members) {
         throw new ApiError(409, 'TOO_MANY_MEMBERS', `You can invite at most ${LIMITS.members} people.`)
       }
       await manager.createQueryBuilder().insert().into(Member).values({ pictureId, userId }).orIgnore().execute()
+      return true
     })
   }
 

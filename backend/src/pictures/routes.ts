@@ -46,6 +46,8 @@ interface Parts {
   rooms: Rooms
 }
 
+const noSuchUser = (username: string) => new ApiError(404, 'NO_SUCH_USER', `There is no user called ${username}.`)
+
 export function pictureRoutes({ accounts, pictures, sessions, rooms }: Parts): Router {
   const router = Router()
 
@@ -113,7 +115,7 @@ export function pictureRoutes({ accounts, pictures, sessions, rooms }: Parts): R
   /** Finds the picture of the owner and the person to invite or remove. */
   const membership = async (picture: Picture, name: string): Promise<string> => {
     const member = await accounts.find(parse(usernameSchema, name))
-    if (!member) throw new ApiError(404, 'NO_SUCH_USER', `There is no user called ${name}.`)
+    if (!member) throw noSuchUser(name)
     if (member.id === picture.ownerId)
       throw new ApiError(400, 'INVALID_DATA', 'You can always draw on your own picture.')
     return member.id
@@ -122,7 +124,8 @@ export function pictureRoutes({ accounts, pictures, sessions, rooms }: Parts): R
   router.put('/:id/members/:name', async (request, response) => {
     const { id, name } = request.params
     const { user } = await sessions.require(request)
-    await pictures.addMember(id, await membership(await pictures.getOwn(id, user.id), name))
+    const member = await membership(await pictures.getOwn(id, user.id), name)
+    if (!(await pictures.addMember(id, member))) throw noSuchUser(name)
     await rooms.refreshRights(id)
     response.json(await details(id, user.id))
   })

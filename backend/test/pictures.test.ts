@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
 import type { PictureDto } from '@pixel-canvas/shared'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { Accounts } from '../src/accounts/accounts.js'
 import { useApp } from './support/app.js'
 
 const app = useApp({ MAX_PICTURES_PER_USER: '20' })
@@ -217,6 +218,22 @@ describe('invitations', () => {
     expect(await invite('nobody-here')).toMatchObject({ status: 404, body: { code: 'NO_SUCH_USER' } })
     expect((await invite(ana.user.username)).status).toBe(400)
     expect((await invite('no such/name')).status).toBe(400)
+  })
+
+  it('cannot be sent to somebody who deletes the account at the same moment', async () => {
+    const [ana, ben] = [await app.person(), await app.person()]
+    const { id } = await ana.create({ access: 'invited' })
+    // The account is found, and is gone just after that.
+    const { find } = Accounts.prototype
+    const spy = vi.spyOn(Accounts.prototype, 'find').mockImplementationOnce(async function (this: Accounts, name) {
+      const user = await find.call(this, name)
+      await app.query('DELETE FROM users WHERE id = $1', [ben.user.id])
+      return user
+    })
+    const answer = await ana.put(`/pictures/${id}/members/${ben.user.username}`)
+    spy.mockRestore()
+    expect(answer).toMatchObject({ status: 404, body: { code: 'NO_SUCH_USER' } })
+    expect((await ana.get(`/pictures/${id}`)).body.members).toEqual([])
   })
 
   it('are limited', async () => {
