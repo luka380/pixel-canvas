@@ -63,7 +63,7 @@ defineExpose({ reload: load })
         class="input search"
         type="search"
         aria-label="Search for a name or a person"
-        placeholder="Search for a name or a person"
+        placeholder="Name or person"
         :maxlength="LIMITS.searchText"
       />
       <button class="button" type="submit">Search</button>

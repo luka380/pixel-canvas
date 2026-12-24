@@ -34,6 +34,8 @@ const area = ref<Size>({ width: 0, height: 0 })
 const view = ref<View>({ scale: 1, left: 0, top: 0 })
 const pointerCell = ref<Position | null>(null)
 const usesKeys = ref(false)
+/** After a click the frame around the focused picture would only be in the way. */
+const focusedByPointer = ref(false)
 let touched = false
 
 /** Pointers that are down, in the coordinates of the screen. */
@@ -221,6 +223,7 @@ function startDrawing(): void {
 function pointerDown(event: PointerEvent): void {
   if (event.pointerType === 'mouse' && event.button > 1) return
   event.preventDefault()
+  focusedByPointer.value = true
   canvas.value!.focus({ preventScroll: true })
   canvas.value!.setPointerCapture(event.pointerId)
   const at = position(event)
@@ -301,6 +304,7 @@ const STEPS: Record<string, [number, number]> = {
 }
 
 function keyDown(event: KeyboardEvent): void {
+  focusedByPointer.value = false
   if (event.ctrlKey || event.metaKey || event.altKey) return
   const { width, height } = props.document
   const at = pointerCell.value ?? { x: Math.floor(width / 2), y: Math.floor(height / 2) }
@@ -330,6 +334,11 @@ function keyUp(event: KeyboardEvent): void {
   if ((event.key === ' ' || event.key === 'Enter') && mode === 'drawing') stopKeys()
 }
 
+function blurred(): void {
+  focusedByPointer.value = false
+  stopKeys()
+}
+
 function stopKeys(): void {
   if (mode !== 'drawing' || pointers.size > 0) return
   mode = 'idle'
@@ -344,7 +353,7 @@ function stopKeys(): void {
       tabindex="0"
       role="application"
       aria-label="Drawing area. The arrow keys move to a cell, and faster with Shift. Space uses the tool."
-      :class="{ moves }"
+      :class="{ moves, quiet: focusedByPointer }"
       @pointerdown="pointerDown"
       @pointermove="pointerMove"
       @pointerup="pointerUp"
@@ -353,7 +362,7 @@ function stopKeys(): void {
       @wheel.prevent="wheel"
       @keydown="keyDown"
       @keyup="keyUp"
-      @blur="stopKeys"
+      @blur="blurred"
       @contextmenu.prevent
     />
     <div
@@ -406,6 +415,10 @@ canvas.moves:active {
 
 canvas:focus-visible {
   outline-offset: -3px;
+}
+
+canvas.quiet:focus-visible {
+  outline: none;
 }
 
 .cursor {

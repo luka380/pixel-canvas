@@ -78,7 +78,8 @@ nav {
 }
 
 nav a {
-  padding: 8px 0;
+  padding: 8px 0 5px;
+  border-bottom: 3px solid transparent;
   color: var(--ink);
   text-decoration: none;
   white-space: nowrap;
@@ -86,7 +87,7 @@ nav a {
 
 nav a:hover,
 nav a.router-link-active {
-  box-shadow: 0 3px 0 var(--accent);
+  border-color: var(--accent);
 }
 
 .account {
