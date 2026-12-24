@@ -62,6 +62,8 @@ export const CLOSE = {
   notFound: 4004,
   invalid: 4009,
   tooFast: 4108,
+  /** The same window has connected again. */
+  replaced: 4109,
   full: 4113,
   tooSlow: 4115,
   /** Standard code for a server that restarts. */

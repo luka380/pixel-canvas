@@ -76,13 +76,13 @@ export class Room {
     if (this.closed) return peer.close(CLOSE.restart)
     const owner = this.document.ownerOf(client)
     if (owner !== undefined && owner !== peer.user?.id) return peer.close(CLOSE.invalid)
-    // The same window again, so its old connection is dead even if the server has not noticed yet.
+    // The same window again. Its other connection is dead, or this one is, if its greeting was on the way for long.
+    // In that case the window connects once more.
     for (const other of this.peers.values()) {
-      if (other.client === client && other.peer.user?.id === peer.user?.id) this.drop(other.peer, CLOSE.invalid)
+      if (other.client === client && other.peer.user?.id === peer.user?.id) this.drop(other.peer, CLOSE.replaced)
     }
     if (this.peers.size >= MAX_PEERS) return peer.close(CLOSE.full)
 
-    this.sendCollected()
     this.peers.set(peer.id, { peer, client })
     const missed = epoch === this.epoch ? this.changesAfter(rev) : null
     const { name, owner: ownerName, access } = this.rights
@@ -169,7 +169,8 @@ export class Room {
 
   /** Finishes when everything drawn before the call is in the database. */
   async saveNow(): Promise<void> {
-    while (this.savedRev < this.document.rev) {
+    const { rev } = this.document
+    while (this.savedRev < rev) {
       this.saving ??= this.store().finally(() => (this.saving = null))
       await this.saving
     }
