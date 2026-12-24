@@ -59,7 +59,7 @@ test('a new password logs out all other devices', async ({ person, visitor }) =>
   await expect(visitor.getByRole('application')).toBeVisible()
 
   await ana.page.goto('/')
-  await ana.page.getByRole('link', { name: ana.name }).click()
+  await ana.page.getByRole('banner').getByRole('link', { name: ana.name }).click()
   await ana.page.getByLabel('Current password').fill('not the password')
   await ana.page.getByLabel('New password', { exact: true }).fill('something much better')
   await ana.page.getByLabel('New password again').fill('something much better')
@@ -75,7 +75,7 @@ test('a new password logs out all other devices', async ({ person, visitor }) =>
   await login('something much better')
   await expect(visitor.getByRole('application')).toBeVisible()
   await ana.page.reload()
-  await expect(ana.page.getByRole('link', { name: ana.name })).toBeVisible()
+  await expect(ana.page.getByRole('banner').getByRole('link', { name: ana.name })).toBeVisible()
 })
 
 test('deleting the account removes its pictures, and tells those who are drawing on them', async ({ person }) => {
