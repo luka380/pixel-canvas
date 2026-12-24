@@ -1,4 +1,4 @@
-import { cellX, cellY } from './cells.js'
+import { cellX, cellY, STRIDE } from './cells.js'
 import { WHITE } from './colors.js'
 import { HISTORY, REMEMBERED_CLIENTS } from './limits.js'
 
@@ -172,7 +172,7 @@ export class PixelDocument {
       this.history.push({ client, action, user, color, runs, undone })
     }
     if (!undone) fillRuns(this.#pixels, this.width, this.height, color, runs)
-    this.limitHistory()
+    if (this.size() > HISTORY.size) this.shortenHistory()
   }
 
   private setUndone({ client, action }: ActionId, user: string, undone: number): void {
@@ -188,11 +188,12 @@ export class PixelDocument {
 
   /** Cuts off or adds cells on the right and at the bottom. Everything before it becomes permanent. */
   private resize(width: number, height: number): void {
-    while (this.history.length > 0) this.makeOldestPermanent()
+    for (const { client, action } of this.history) this.makePermanent(client, action)
+    this.history = []
     const base = new Uint32Array(width * height).fill(WHITE)
     const shared = Math.min(width, this.width)
     for (let y = 0; y < Math.min(height, this.height); y++) {
-      base.set(this.base.subarray(y * this.width, y * this.width + shared), y * width)
+      base.set(this.#pixels.subarray(y * this.width, y * this.width + shared), y * width)
     }
     this.base = base
     this.width = width
@@ -207,20 +208,70 @@ export class PixelDocument {
     }
   }
 
-  private limitHistory(): void {
-    let runs = this.history.reduce((sum, patch) => sum + patch.runs.length / 2, 0)
-    while (this.history.length > HISTORY.patches || runs > HISTORY.runs) {
-      runs -= this.makeOldestPermanent().runs.length / 2
+  private size(): number {
+    return this.history.reduce((sum, patch) => sum + sizeOf(patch), 0)
+  }
+
+  /**
+   * Makes the oldest actions permanent, always those of the person who takes up the most space. So nobody can use up
+   * the undo of the others. A little more than necessary is freed, so that this does not happen with every change.
+   */
+  private shortenHistory(): void {
+    while (this.size() > HISTORY.size) {
+      const undoable = new Map<string, Patch[]>()
+      for (const patch of this.history) {
+        if (!this.isPermanent(patch)) undoable.set(patch.user, [...(undoable.get(patch.user) ?? []), patch])
+      }
+      const sizes = new Map([...undoable].map(([user, patches]) => [user, patches.reduce((n, p) => n + sizeOf(p), 0)]))
+      let excess = this.size() - HISTORY.size * 0.95
+      while (excess > 0 && sizes.size > 0) {
+        const [user, size] = [...sizes].reduce((most, next) => (next[1] > most[1] ? next : most))
+        const patch = undoable.get(user)!.shift()
+        if (!patch) {
+          sizes.delete(user)
+          continue
+        }
+        this.makePermanent(patch.client, patch.action)
+        sizes.set(user, size - sizeOf(patch))
+        excess -= sizeOf(patch)
+      }
+      this.settlePermanent()
     }
   }
 
-  private makeOldestPermanent(): Patch {
-    const patch = this.history.shift()!
-    if (!patch.undone) fillRuns(this.base, this.width, this.height, patch.color, patch.runs)
-    // The rest of the action can no longer be undone either, because half an undo would be a surprise.
-    const entry = this.clients.get(patch.client)
-    if (entry) this.clients.set(patch.client, { ...entry, permanent: Math.max(entry.permanent, patch.action) })
-    return patch
+  /** Nothing of the action can be undone any more, because half an undo would be a surprise. */
+  private makePermanent(client: string, action: number): void {
+    const entry = this.clients.get(client)
+    if (entry) this.clients.set(client, { ...entry, permanent: Math.max(entry.permanent, action) })
+  }
+
+  /**
+   * Moves the cells of permanent patches into the base, without changing the picture now or after any undo. A cell has
+   * to stay in the history only while an older patch that can still be undone covers it. Otherwise it would end up
+   * below that patch.
+   */
+  private settlePermanent(): void {
+    // The newest permanent colour of a cell hides all older ones for ever.
+    const hidden = new Uint8Array(STRIDE * STRIDE)
+    const visible: Patch[] = []
+    for (const patch of this.history.toReversed()) {
+      if (!this.isPermanent(patch)) visible.push(patch)
+      else if (!patch.undone) {
+        const { unmarked } = splitRuns(patch.runs, hidden)
+        markRuns(hidden, unmarked)
+        visible.push({ ...patch, runs: unmarked })
+      }
+    }
+    const covered = new Uint8Array(STRIDE * STRIDE)
+    this.history = visible.reverse().flatMap((patch) => {
+      if (!this.isPermanent(patch)) {
+        markRuns(covered, patch.runs)
+        return [patch]
+      }
+      const { marked, unmarked } = splitRuns(patch.runs, covered)
+      fillRuns(this.base, this.width, this.height, patch.color, unmarked)
+      return marked.length > 0 ? [{ ...patch, runs: marked }] : []
+    })
   }
 
   private isPermanent({ client, action }: ActionId): boolean {
@@ -236,6 +287,28 @@ export class PixelDocument {
     }
     if (oldest !== null) this.clients.delete(oldest)
   }
+}
+
+const sizeOf = ({ runs }: Patch): number => HISTORY.perPatch + runs.length / 2
+
+/** Marks the cells of the runs in a mask that is addressed like the runs. */
+function markRuns(mask: Uint8Array, runs: readonly number[]): void {
+  for (let i = 0; i < runs.length; i += 2) mask.fill(1, runs[i]!, runs[i]! + runs[i + 1]!)
+}
+
+/** Separates the cells that are marked from the others. */
+function splitRuns(runs: readonly number[], mask: Uint8Array): { marked: number[]; unmarked: number[] } {
+  const parts = { marked: [] as number[], unmarked: [] as number[] }
+  for (let i = 0; i < runs.length; i += 2) {
+    const end = runs[i]! + runs[i + 1]!
+    for (let start = runs[i]!; start < end;) {
+      let next = start + 1
+      while (next < end && mask[next] === mask[start]) next++
+      ;(mask[start] ? parts.marked : parts.unmarked).push(start, next - start)
+      start = next
+    }
+  }
+  return parts
 }
 
 function fillRuns(pixels: Uint32Array, width: number, height: number, color: number, runs: readonly number[]): void {

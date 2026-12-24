@@ -15,8 +15,11 @@ export const LIMITS = {
 /** How much one drawing message may contain. Bigger changes are split into several messages. */
 export const MAX_RUNS_PER_PATCH = 2048
 
-/** How much can be undone. Older changes stay in the picture, but become permanent. */
-export const HISTORY = { patches: 1000, runs: 40_000 } as const
+/**
+ * How much can be undone, for all people together. A patch counts as `perPatch` and one for each of its runs, so there
+ * are at most 1000 patches. What goes beyond it stays in the picture, but becomes permanent.
+ */
+export const HISTORY = { size: 80_000, perPatch: 80 } as const
 
 /** How many past browser windows a picture remembers, to recognise changes that are sent twice. */
 export const REMEMBERED_CLIENTS = 200

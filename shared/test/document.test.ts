@@ -151,26 +151,46 @@ describe('limits', () => {
   it('make old changes permanent without changing the picture', () => {
     const script = new Script(PixelDocument.blank(256, 8))
     const long = script.paint('ana', RED, [200])
-    for (let i = 0; i < HISTORY.patches + 20; i++) script.paint(i % 2 ? 'ben' : 'cleo', i % 2 ? GREEN : BLUE, [i % 100])
+    for (let i = 0; i < 1050; i++) script.paint(i % 2 ? 'ana' : 'ben', i % 2 ? GREEN : BLUE, [i % 100])
     script.paint('ana', RED, [201], long)
     expect(script.document.colorAt(200, 0)).toBe(RED)
-    expect(script.document.toSnapshot().history).toHaveLength(HISTORY.patches)
+    const { history } = script.document.toSnapshot()
+    expect(history.length).toBeGreaterThan(900)
+    expect(history.length).toBeLessThan(1000)
+    while (script.document.nextUndo('ana')) script.undo('ana')
     // The start of the action is permanent, so its end cannot be undone alone.
-    expect(script.document.nextUndo('ana')).toBeNull()
+    expect(script.document.colorAt(201, 0)).toBe(RED)
     script.apply('ana', { kind: 'undo', client: 'ana-window', action: long })
     expect(script.document.colorAt(201, 0)).toBe(RED)
     expect(script.document.nextUndo('ben')).not.toBeNull()
   })
 
+  it('are used up by those who draw the most, and not at the cost of others', () => {
+    const script = new Script(PixelDocument.blank(256, 256))
+    script.paint('ana', RED, [0, 1, 2])
+    // Every second cell of the picture, with a new colour each time.
+    const noise = Array.from({ length: 2048 }, (_, i) => [i * 2, 1]).flat()
+    for (let i = 0; i < 100; i++) {
+      script.apply('ben', { kind: 'paint', action: nextNumber(script, 'ben'), color: i, runs: noise })
+    }
+    const start = () => [0, 1, 2].map((x) => script.document.colorAt(x, 0))
+    expect(start()).toEqual([99, RED, 99])
+    script.undo('ana')
+    expect(start()).toEqual([99, WHITE, 99])
+    // Ben can still take back what he did last.
+    script.undo('ben')
+    expect(script.document.colorAt(0, 0)).toBe(98)
+  })
+
   it('forget the windows that were away the longest', () => {
     const { document } = new Script()
     const paint: DrawingChange = { kind: 'paint', action: 1, color: RED, runs: [0, 1] }
-    for (let i = 1; i <= HISTORY.patches + REMEMBERED_CLIENTS + 50; i++) {
+    for (let i = 1; i <= 1000 + REMEMBERED_CLIENTS + 50; i++) {
       document.apply({ rev: i, client: `window ${i}`, user: 'ana', n: 1, change: paint })
     }
     expect(document.lastChangeOf('window 1')).toBe(0)
     expect(document.lastChangeOf(`window ${document.rev}`)).toBe(1)
-    expect(Object.keys(document.toSnapshot().clients).length).toBeLessThan(HISTORY.patches + REMEMBERED_CLIENTS)
+    expect(Object.keys(document.toSnapshot().clients).length).toBeLessThanOrEqual(1000 + REMEMBERED_CLIENTS)
   })
 })
 
@@ -259,6 +279,49 @@ it('gives the same picture as a simple model, for random actions and through sna
         }
       }
     }
+  }
+})
+
+it('gives the same picture with a short history as without a limit', () => {
+  const limits = HISTORY as { size: number }
+  const { size } = HISTORY
+  try {
+    for (let seed = 1; seed <= 60; seed++) {
+      const random = new Random(seed)
+      const script = new Script(PixelDocument.blank(12, 9))
+      // Everything that was painted, with the undo of the document under test. Permanent actions are never undone.
+      const all: { who: string; action: number; color: number; runs: number[]; isUndone: boolean }[] = []
+      limits.size = HISTORY.perPatch * (3 + random.below(12)) + random.below(200)
+      for (let step = 0; step < 200; step++) {
+        const who = random.pick(['ana', 'ana', 'ana', 'ben', 'cleo'])
+        const { document } = script
+        const kind = random.pick(['paint', 'paint', 'paint', 'undo', 'redo'])
+        if (kind === 'paint') {
+          const cells = Array.from({ length: 1 + random.below(40) }, () => cellAt(random.below(12), random.below(9)))
+          const [action, color, runs] = [nextNumber(script, who), random.below(0x1000000), toRuns(cells)]
+          script.apply(who, { kind, action, color, runs })
+          all.push({ who, action, color, runs, isUndone: false })
+        } else {
+          const target = kind === 'undo' ? document.nextUndo(who) : document.nextRedo(who)
+          if (!target) continue
+          script.apply(who, { kind, ...target })
+          all.find((one) => one.who === who && one.action === target.action)!.isUndone = kind === 'undo'
+        }
+        const expected = PixelDocument.blank(12, 9)
+        for (const { action, color, runs, isUndone } of all) {
+          if (isUndone) continue
+          const change: DrawingChange = { kind: 'paint', action, color, runs }
+          expected.apply({ rev: expected.rev + 1, client: 'x', user: 'x', n: expected.rev + 1, change })
+        }
+        expect([...document.pixels], `seed ${seed}, step ${step}`).toEqual([...expected.pixels])
+        const { history } = document.toSnapshot()
+        expect(history.reduce((sum, { runs }) => sum + HISTORY.perPatch + runs.length / 2, 0)).toBeLessThanOrEqual(
+          limits.size,
+        )
+      }
+    }
+  } finally {
+    limits.size = size
   }
 })
 
