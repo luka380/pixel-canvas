@@ -149,7 +149,9 @@ function panBy(dx: number, dy: number): void {
   view.value = pan(view.value, dx, dy, props.document, area.value)
 }
 
-watch(() => [props.document.width, props.document.height], showAll)
+// The document is not reactive, only its version is.
+const sizeOf = (side: keyof Size) => () => props.version >= 0 && props.document[side]
+watch([sizeOf('width'), sizeOf('height')], showAll)
 defineExpose({ showAll, zoomBy, focus: () => canvas.value?.focus() })
 
 const observer = new ResizeObserver(([entry]) => {
