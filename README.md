@@ -133,8 +133,7 @@ between.
 - A content security policy allows only files of the application itself.
 
 For public use, put a proxy with HTTPS in front, set `APP_ORIGINS` to the `https://` address and `TRUSTED_PROXIES=1`. The
-proxy has to pass on WebSockets. Cookies are then limited to HTTPS. When the proxy or the database starts later than the
-application, nothing has to be done: the server waits for the database for ten seconds, and Docker starts it again.
+proxy has to pass on WebSockets. Cookies are then limited to HTTPS.
 
 ## Development
 
