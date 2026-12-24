@@ -1,0 +1,38 @@
+{
+  "name": "pixel-canvas",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
+  "engines": {
+    "node": ">=24.11"
+  },
+  "scripts": {
+    "dev": "tsc -b shared backend && concurrently -k -n types,server,web \"tsc -b shared backend --watch --preserveWatchOutput\" \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "build": "tsc -b shared backend && npm run build -w frontend",
+    "lint": "eslint . && prettier --check . && npm run typecheck",
+    "typecheck": "tsc -b shared backend && tsc -p shared/tsconfig.test.json && tsc -p backend/tsconfig.test.json && npm run typecheck -w frontend",
+    "format": "prettier --write .",
+    "test": "tsc -b shared backend && vitest run",
+    "test:e2e": "npm run build && playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.19.5",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-vue": "^10.14.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}
