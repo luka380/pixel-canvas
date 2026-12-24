@@ -3,7 +3,7 @@ import { type Request, Router } from 'express'
 import { z } from 'zod'
 import type { Config } from '../config.js'
 import { clientAddress } from '../http/client-address.js'
-import { parse } from '../http/errors.js'
+import { parse, plainText } from '../http/errors.js'
 import { AttemptLimiter } from '../security/attempt-limiter.js'
 import type { Sessions } from '../security/sessions.js'
 import type { Accounts } from './accounts.js'
@@ -25,7 +25,7 @@ const registration = z.object({
 })
 
 // Says less about what a valid login looks like, but stops input that is too long to be one.
-const login = z.object({ username: z.string().max(username.max), password: z.string().max(password.max) })
+const login = z.object({ username: plainText.max(username.max), password: z.string().max(password.max) })
 
 const QUARTER_HOUR = 15 * 60 * 1000
 

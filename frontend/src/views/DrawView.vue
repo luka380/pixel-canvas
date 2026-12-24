@@ -138,6 +138,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', shortcut))
         <span class="light" /><span class="saving-text">{{ saving.text }}</span>
       </p>
       <button
+        v-if="!ending"
         class="button people-button"
         type="button"
         :aria-label="`People here now: ${presentCount}`"

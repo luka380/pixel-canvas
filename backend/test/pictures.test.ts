@@ -107,9 +107,12 @@ describe('the gallery', () => {
     expect((await app.visitor().get('/pictures?invited=true')).status).toBe(401)
   })
 
-  it.each(['page=0', 'page=x', 'sort=random', `search=${'x'.repeat(61)}`])('refuses ?%s', async (query) => {
-    expect((await app.visitor().get(`/pictures?${query}`)).status).toBe(400)
-  })
+  it.each(['page=0', 'page=x', 'search=%00', 'author=%00', 'sort=random', `search=${'x'.repeat(61)}`])(
+    'refuses ?%s',
+    async (query) => {
+      expect((await app.visitor().get(`/pictures?${query}`)).status).toBe(400)
+    },
+  )
 })
 
 describe('a picture', () => {

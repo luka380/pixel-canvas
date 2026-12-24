@@ -4,19 +4,17 @@ import { z } from 'zod'
 import type { Accounts } from '../accounts/accounts.js'
 import { usernameSchema } from '../accounts/routes.js'
 import type { Picture } from '../database/entities.js'
-import { ApiError, notFound, parse } from '../http/errors.js'
+import { ApiError, notFound, parse, plainText } from '../http/errors.js'
 import type { Rooms } from '../live/rooms.js'
 import type { Sessions } from '../security/sessions.js'
 import { mayDraw, type Pictures, toDto, toRights } from './pictures.js'
 
 const { size, pictureName, searchText } = LIMITS
 
-const name = z
-  .string()
+const name = plainText
   .trim()
   .min(1, 'Give the picture a name.')
   .max(pictureName.max, `At most ${pictureName.max} characters.`)
-  .regex(/^\P{Cc}*$/u, 'No line breaks or control characters.')
 const access = z.enum(ACCESS_RULES)
 const side = z.int('A whole number.').min(size.min, `At least ${size.min}.`).max(size.max, `At most ${size.max}.`)
 
@@ -27,8 +25,8 @@ const changes = z
   .refine((input) => (input.width === undefined) === (input.height === undefined), 'Give both width and height.')
 
 const search = z.object({
-  search: z.string().trim().max(searchText).optional(),
-  author: z.string().max(LIMITS.username.max).optional(),
+  search: plainText.trim().max(searchText).optional(),
+  author: plainText.max(LIMITS.username.max).optional(),
   invited: z.literal('true').optional(),
   sort: z.enum(SORT_ORDERS).default('changed'),
   page: z.coerce.number().int().min(1).max(100_000).default(1),

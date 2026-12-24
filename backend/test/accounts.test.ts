@@ -60,6 +60,11 @@ describe('login', () => {
     expect(unknown.body).toEqual(wrong.body)
   })
 
+  it('refuses names that the database cannot store', async () => {
+    const answer = await app.visitor().post('/auth/login', { username: 'a\0b', password: PASSWORD })
+    expect(answer).toMatchObject({ status: 400, body: { code: 'INVALID_DATA' } })
+  })
+
   it('sets a cookie that scripts and other websites cannot use', async () => {
     await app.person('gina')
     const { headers } = await app.visitor().post('/auth/login', { username: 'gina', password: PASSWORD })
