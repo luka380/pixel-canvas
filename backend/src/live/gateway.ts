@@ -86,9 +86,25 @@ export class Gateway {
     this.server.handleUpgrade(request, socket, head, (webSocket) => {
       // Browsers do not tell a page why a connection was refused, but they do tell it the code of a closed one.
       const picture = z.uuid().safeParse(url.searchParams.get('picture'))
-      if (picture.success) this.serve({ socket: webSocket, address, signedIn, alive: true }, picture.data)
-      else webSocket.close(CLOSE.notFound)
+      if (!picture.success) return webSocket.close(CLOSE.notFound)
+      const connection = { socket: webSocket, address, signedIn, alive: true }
+      this.serve(connection, picture.data)
+      void this.confirmSession(connection, request)
     })
+  }
+
+  /**
+   * The session can have ended while it was being read, before `endSessions` could know this connection. So it is read
+   * once more.
+   */
+  private async confirmSession({ socket, signedIn }: Connection, request: IncomingMessage): Promise<void> {
+    if (!signedIn) return
+    try {
+      if (!(await this.sessions.find(request))) socket.close(CLOSE.signedOut)
+    } catch (error) {
+      console.error(error)
+      socket.close(CLOSE.restart)
+    }
   }
 
   private serve(connection: Connection, pictureId: string): void {

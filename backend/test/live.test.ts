@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { CLOSE, MAX_RUNS_PER_PATCH, PixelDocument, type Snapshot } from '@pixel-canvas/shared'
 import { describe, expect, it, vi } from 'vitest'
 import type { WebSocket } from 'ws'
+import { Sessions } from '../src/security/sessions.js'
 import { type Browser, useApp } from './support/app.js'
 import { DatabaseProxy } from './support/database-proxy.js'
 
@@ -314,6 +315,25 @@ describe('connections', () => {
     const a = await ana.open(id)
     await ana.post('/auth/logout')
     await a.until(() => expect(a).toMatchObject({ state: 'ended', code: CLOSE.signedOut }))
+  })
+
+  it('end also when the logout comes while they are being opened', async () => {
+    const ana = await app.person()
+    const { id } = await ana.create()
+    const ben = app.visitor()
+    ben.cookie = ana.cookie
+    // The session is read just before it is deleted, and the answer arrives just after that.
+    const { find } = Sessions.prototype
+    const spy = vi.spyOn(Sessions.prototype, 'find').mockImplementationOnce(async function (this: Sessions, request) {
+      const signedIn = await find.call(this, request)
+      await ben.post('/auth/logout')
+      return signedIn
+    })
+    const { closed } = await speak(ana, id, [hello()])
+    spy.mockRestore()
+    expect(await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 3000, 'still open'))])).toBe(
+      CLOSE.signedOut,
+    )
   })
 
   it('end when the picture is deleted', async () => {

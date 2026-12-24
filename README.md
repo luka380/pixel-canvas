@@ -156,7 +156,7 @@ Both kinds need the database from above, and create their own databases in it.
 
 | Command            | What it covers                                                                                                                                                                                                                                  |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm test`         | 249 tests: the drawing model compared with a simple one, the simulation described above, the server with a real PostgreSQL including rights, limits and restarts, and the pages                                                                 |
+| `npm test`         | 250 tests: the drawing model compared with a simple one, the simulation described above, the server with a real PostgreSQL including rights, limits and restarts, and the pages                                                                 |
 | `npm run test:e2e` | 63 browser tests at desktop and phone width: two people drawing at the same time, every tool, touch gestures, lost connections, a restart of the server, rights, accounts, and accessibility. Run `npx playwright install chromium` once before |
 | `npm run lint`     | ESLint, Prettier and the type checks                                                                                                                                                                                                            |
 
