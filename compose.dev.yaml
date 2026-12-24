@@ -1,0 +1,18 @@
+# A throwaway PostgreSQL for development and tests: docker compose -f compose.dev.yaml up --wait
+# It keeps everything in memory, and needs no password because only this computer can reach it.
+name: pixel-canvas-dev
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: pixelcanvas
+      POSTGRES_USER: pixelcanvas
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - '127.0.0.1:${DEV_DB_PORT:-5544}:5432'
+    tmpfs: /var/lib/postgresql
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U pixelcanvas -d pixelcanvas
+      interval: 1s
+      retries: 30
