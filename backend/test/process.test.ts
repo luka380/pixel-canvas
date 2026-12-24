@@ -1,8 +1,9 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { ORIGIN, TestApp } from './support/app.js'
 import { settingsFor } from './support/database.js'
+import { DatabaseProxy } from './support/database-proxy.js'
 
 /** Runs the built server as a process of its own, the way Docker does. */
 const main = fileURLToPath(new URL('../dist/main.js', import.meta.url))
@@ -35,6 +36,20 @@ it('does not start without a database', async () => {
   const server = run({ ...settingsFor(app.database), DB_PORT: '1', APP_ORIGINS: ORIGIN })
   expect(await server.exit).toBe(1)
   expect(server.output()).toContain('ECONNREFUSED')
+})
+
+it('waits for a database that is still starting', async () => {
+  const proxy = new DatabaseProxy()
+  const port = await proxy.listen()
+  proxy.close()
+  const server = run({ ...settingsFor(app.database), DB_PORT: port, PORT: '0', APP_ORIGINS: ORIGIN })
+  await vi.waitFor(() => expect(server.output()).toContain('The database is not ready yet'), 10_000)
+  const later = new DatabaseProxy()
+  await later.listen(Number(port))
+  await vi.waitFor(() => expect(server.output()).toContain('Pixel Canvas is listening'), 10_000)
+  server.process.kill('SIGTERM')
+  expect(await server.exit).toBe(0)
+  later.close()
 })
 
 it('saves everything when it is asked to stop, and then ends without an error', async () => {

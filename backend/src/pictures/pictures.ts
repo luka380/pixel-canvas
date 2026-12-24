@@ -9,12 +9,14 @@ import {
 } from '@pixel-canvas/shared'
 import type { DataSource, EntityManager } from 'typeorm'
 import { Drawing, Member, Picture, User } from '../database/entities.js'
-import { ApiError, notFound } from '../http/errors.js'
+import { ApiError, notFound, notSignedIn } from '../http/errors.js'
 import { encodePng } from './png.js'
 
 export interface PictureSearch {
   text?: string | undefined
   author?: string | undefined
+  /** Only pictures of this user. */
+  ownerId?: string | undefined
   /** Only pictures that this user is invited to. */
   invitedUserId?: string | undefined
   sort: SortOrder
@@ -34,7 +36,7 @@ export interface PictureRights extends PictureInfo {
   memberIds: ReadonlySet<string>
 }
 
-/** The picture was deleted, or stored by somebody else. */
+/** The picture was deleted, or stored by another server. */
 export class PictureGone extends Error {}
 
 export function mayDraw({ access, ownerId, memberIds }: PictureRights, userId: string | null): boolean {
@@ -55,13 +57,14 @@ export class Pictures {
     private readonly maxPerUser: number,
   ) {}
 
-  async search({ text, author, invitedUserId, sort, page }: PictureSearch): Promise<PicturePageDto> {
+  async search({ text, author, ownerId, invitedUserId, sort, page }: PictureSearch): Promise<PicturePageDto> {
     const query = this.withOwner()
     if (text) {
       const pattern = `%${text.replace(/[\\%_]/g, '\\$&')}%`
       query.andWhere('(picture.name ILIKE :pattern OR owner.username ILIKE :pattern)', { pattern })
     }
     if (author) query.andWhere('lower(owner.username) = lower(:author)', { author })
+    if (ownerId) query.andWhere('picture.ownerId = :ownerId', { ownerId })
     if (invitedUserId) {
       query.innerJoin(Member, 'member', 'member.pictureId = picture.id AND member.userId = :invitedUserId', {
         invitedUserId,
@@ -98,7 +101,8 @@ export class Pictures {
   create(ownerId: string, settings: NewPicture): Promise<string> {
     return this.database.transaction(async (manager) => {
       // The lock makes requests at the same time wait, so that they cannot exceed the limit together.
-      await manager.findOneOrFail(User, { where: { id: ownerId }, lock: { mode: 'pessimistic_write' } })
+      const owner = await manager.findOne(User, { where: { id: ownerId }, lock: { mode: 'pessimistic_write' } })
+      if (!owner) throw notSignedIn()
       if ((await manager.countBy(Picture, { ownerId })) >= this.maxPerUser) {
         const message = `You already have ${this.maxPerUser} pictures. Delete one first.`
         throw new ApiError(409, 'TOO_MANY_PICTURES', message)
@@ -177,14 +181,23 @@ export class Pictures {
     return row ? PixelDocument.fromSnapshot(row) : null
   }
 
-  /** Stores the drawing if the database still has the revision that it is based on. */
-  async saveDrawing(id: string, document: PixelDocument, basedOn: number): Promise<void> {
+  /**
+   * Stores the drawing if the database still has the revision that it is based on, or a later one by the same writer:
+   * when a connection breaks while the database confirms, nobody knows whether that drawing was stored.
+   */
+  async saveDrawing(id: string, document: PixelDocument, basedOn: number, writer: string): Promise<void> {
     // A copy, because drawing continues while the image is being compressed.
     const copy = document.clone()
     const columns = await toColumns(copy)
     await this.database.transaction(async (manager) => {
       const { rev, width, height } = copy
-      const stored = await manager.update(Picture, { id, rev: basedOn }, { rev, width, height, updatedAt: new Date() })
+      const stored = await manager
+        .createQueryBuilder()
+        .update(Picture)
+        .set({ rev, width, height, writer, updatedAt: new Date() })
+        // An attempt that arrives late must not replace a newer one.
+        .where('id = :id AND rev <= :rev AND (rev = :basedOn OR writer = :writer)', { id, rev, basedOn, writer })
+        .execute()
       if (stored.affected !== 1) throw new PictureGone()
       await manager.update(Drawing, { pictureId: id }, columns)
     })

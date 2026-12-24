@@ -3,6 +3,7 @@ import {
   CLOSE,
   type ClientMessage,
   type DrawingChange,
+  LIMITS,
   type OrderedChange,
   type Person,
   type PixelDocument,
@@ -17,6 +18,7 @@ import { mayDraw, PictureGone, type PictureRights } from '../pictures/pictures.j
 export interface Peer {
   readonly id: string
   readonly user: UserDto | null
+  readonly address: string
   send(text: string): void
   close(code: number): void
 }
@@ -24,7 +26,7 @@ export interface Peer {
 export interface Storage {
   loadDrawing(id: string): Promise<PixelDocument | null>
   /** Throws PictureGone when the stored picture is not the one that the drawing is based on. */
-  saveDrawing(id: string, document: PixelDocument, basedOn: number): Promise<void>
+  saveDrawing(id: string, document: PixelDocument, basedOn: number, writer: string): Promise<void>
   rights(id: string): Promise<PictureRights | null>
 }
 
@@ -36,7 +38,12 @@ const ROOM_TIMES = {
   retrySaveAfter: 5000,
 }
 
-const MAX_PEERS = 50
+/** Those who can only watch have places of their own, so that they never keep out anybody who may draw. */
+const MAX_VISITORS = 50
+const MAX_VISITORS_PER_ADDRESS = 20
+/** People who may draw, not counting the owner, who always gets in. As many as can be invited. */
+const MAX_PAINTERS = LIMITS.members
+const MAX_WINDOWS_PER_PAINTER = 10
 /** Changes that are kept for people who come back after a short interruption. */
 const MAX_LOG = 2000
 
@@ -81,7 +88,7 @@ export class Room {
     for (const other of this.peers.values()) {
       if (other.client === client && other.peer.user?.id === peer.user?.id) this.drop(other.peer, CLOSE.replaced)
     }
-    if (this.peers.size >= MAX_PEERS) return peer.close(CLOSE.full)
+    if (!this.hasPlaceFor(peer)) return peer.close(CLOSE.full)
 
     this.peers.set(peer.id, { peer, client })
     const missed = epoch === this.epoch ? this.changesAfter(rev) : null
@@ -96,6 +103,20 @@ export class Room {
       state: missed ? { changes: missed } : { snapshot: this.document.toSnapshot() },
     })
     this.sendPeople()
+  }
+
+  private hasPlaceFor({ user, address }: Peer): boolean {
+    const others = [...this.peers.values()].map(({ peer }) => peer)
+    if (!user || !mayDraw(this.rights, user.id)) {
+      const visitors = others.filter((other) => !mayDraw(this.rights, other.user?.id ?? null))
+      const neighbours = visitors.filter((other) => other.address === address)
+      return visitors.length < MAX_VISITORS && neighbours.length < MAX_VISITORS_PER_ADDRESS
+    }
+    if (others.filter((other) => other.user?.id === user.id).length >= MAX_WINDOWS_PER_PAINTER) return false
+    const painters = new Set(others.flatMap((other) => other.user?.id ?? []).filter((id) => mayDraw(this.rights, id)))
+    painters.delete(user.id)
+    painters.delete(this.rights.ownerId)
+    return user.id === this.rights.ownerId || painters.size < MAX_PAINTERS
   }
 
   leave(peer: Peer): void {
@@ -182,10 +203,12 @@ export class Room {
     this.saveTimer = null
     const { rev } = this.document
     try {
-      await this.storage.saveDrawing(this.id, this.document, this.savedRev)
+      await this.storage.saveDrawing(this.id, this.document, this.savedRev, this.epoch)
     } catch (error) {
       if (error instanceof PictureGone) {
-        // Deleted, or stored by a second server. Whoever is still here connects again and gets what is stored.
+        // Whoever is still here connects again and gets what is stored.
+        const lost = this.document.rev - this.savedRev
+        console.error(`Picture ${this.id} was deleted or stored by another server, so ${lost} changes are not saved`)
         this.savedRev = this.document.rev
         this.abandon(CLOSE.restart)
         return

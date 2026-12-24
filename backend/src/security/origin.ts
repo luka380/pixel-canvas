@@ -12,7 +12,7 @@ export function requireOwnOrigin(origins: string[]): RequestHandler {
   return (request, _response, next) => {
     const readsOnly = request.method === 'GET' || request.method === 'HEAD'
     if (!readsOnly && !isOwnOrigin(request, origins)) {
-      throw new ApiError(403, 'FOREIGN_ORIGIN', 'This address is not listed in APP_ORIGINS.')
+      throw new ApiError(403, 'FOREIGN_ORIGIN', `Open this page at ${origins[0]} to do this.`)
     }
     next()
   }

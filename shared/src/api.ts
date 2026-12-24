@@ -42,6 +42,7 @@ export type ErrorCode =
   | 'INVALID_DATA'
   | 'USERNAME_TAKEN'
   | 'WRONG_LOGIN'
+  | 'WRONG_PASSWORD'
   | 'TOO_MANY_ATTEMPTS'
   | 'NOT_SIGNED_IN'
   | 'NOT_YOURS'

@@ -295,7 +295,7 @@ it('gives the same picture with a short history as without a limit', () => {
       for (let step = 0; step < 200; step++) {
         const who = random.pick(['ana', 'ana', 'ana', 'ben', 'cleo'])
         const { document } = script
-        const kind = random.pick(['paint', 'paint', 'paint', 'undo', 'redo'])
+        const kind = random.pick(['paint', 'paint', 'paint', 'undo', 'redo'] as const)
         if (kind === 'paint') {
           const cells = Array.from({ length: 1 + random.below(40) }, () => cellAt(random.below(12), random.below(9)))
           const [action, color, runs] = [nextNumber(script, who), random.below(0x1000000), toRuns(cells)]

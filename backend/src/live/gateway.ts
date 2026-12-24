@@ -18,7 +18,9 @@ const LIVE_PATH = '/api/live'
 
 const HEARTBEAT = 25_000
 const HELLO_WITHIN = 10_000
-const MAX_CONNECTIONS_PER_ADDRESS = 100
+/** Everybody with an account counts on their own, so that others at the same address cannot keep them out. */
+const MAX_VISITOR_CONNECTIONS_PER_ADDRESS = 100
+const MAX_CONNECTIONS_PER_PERSON = 50
 /** Someone who cannot keep up is disconnected, and gets what is missing after connecting again. */
 const MAX_WAITING_BYTES = 4 * 1024 * 1024
 
@@ -50,10 +52,10 @@ export class Gateway {
     })
   }
 
-  /** Disconnects the windows of somebody who logged out. */
-  closeSession(session: string): void {
+  /** Disconnects the windows whose sessions have ended. */
+  endSessions(hasEnded: (signedIn: SignedIn) => boolean): void {
     for (const { signedIn, socket } of this.connections) {
-      if (signedIn?.session === session) socket.close(CLOSE.signedOut)
+      if (signedIn && hasEnded(signedIn)) socket.close(CLOSE.signedOut)
     }
   }
 
@@ -73,10 +75,14 @@ export class Gateway {
     // Browsers send cookies with WebSockets of any website, so this check is what keeps other websites out.
     if (!isOwnOrigin(request, this.config.origins)) return refuse(socket, 403)
     const address = clientAddress(request, this.config.trustedProxies)
-    const fromHere = [...this.connections].filter((connection) => connection.address === address)
-    if (fromHere.length >= MAX_CONNECTIONS_PER_ADDRESS) return refuse(socket, 429)
-
     const signedIn = await this.sessions.find(request)
+    const user = signedIn?.user.id
+    const alike = [...this.connections].filter((other) =>
+      user ? other.signedIn?.user.id === user : !other.signedIn && other.address === address,
+    )
+    if (alike.length >= (user ? MAX_CONNECTIONS_PER_PERSON : MAX_VISITOR_CONNECTIONS_PER_ADDRESS)) {
+      return refuse(socket, 429)
+    }
     this.server.handleUpgrade(request, socket, head, (webSocket) => {
       // Browsers do not tell a page why a connection was refused, but they do tell it the code of a closed one.
       const picture = z.uuid().safeParse(url.searchParams.get('picture'))
@@ -87,19 +93,14 @@ export class Gateway {
 
   private serve(connection: Connection, pictureId: string): void {
     const { socket, signedIn } = connection
-    const peer: Peer = {
-      id: randomUUID(),
-      user: signedIn?.user ?? null,
-      send: (text) => {
-        socket.send(text)
-        if (socket.bufferedAmount > MAX_WAITING_BYTES) socket.close(CLOSE.tooSlow)
-      },
-      close: (code) => socket.close(code),
+    const send = (text: string) => {
+      socket.send(text)
+      if (socket.bufferedAmount > MAX_WAITING_BYTES) socket.close(CLOSE.tooSlow)
     }
     const changes = new TokenBucket(60, 200)
     const others = new TokenBucket(60, 200)
+    let peer: Peer | null = null
     let room: Room | null = null
-    let greeted = false
 
     const helloTimer = setTimeout(() => socket.close(CLOSE.invalid), HELLO_WITHIN)
     this.connections.add(connection)
@@ -108,7 +109,7 @@ export class Gateway {
     socket.on('close', () => {
       clearTimeout(helloTimer)
       this.connections.delete(connection)
-      room?.leave(peer)
+      if (peer) room?.leave(peer)
     })
 
     socket.on('message', (data, isBinary) => {
@@ -118,13 +119,19 @@ export class Gateway {
       if (!(message.type === 'change' ? changes : others).take()) return socket.close(CLOSE.tooFast)
 
       if (message.type === 'hello') {
-        if (greeted) return socket.close(CLOSE.invalid)
-        greeted = true
+        if (peer) return socket.close(CLOSE.invalid)
         clearTimeout(helloTimer)
+        const { address } = connection
+        // A window that was opened by a visitor stays one, also when somebody has logged in elsewhere since.
+        const user = message.user === null ? null : (signedIn?.user ?? null)
+        // The other way round, its drawing belongs to somebody who is no longer logged in.
+        if (message.user && message.user !== user?.id) return socket.close(CLOSE.signedOut)
+        const newPeer = { id: randomUUID(), user, address, send, close: (code: number) => socket.close(code) }
+        peer = newPeer
         const join = (opened: Room) => {
           if (socket.readyState !== socket.OPEN) return
           room = opened
-          opened.join(peer, message)
+          opened.join(newPeer, message)
         }
         this.rooms.use(pictureId, join).then(
           (exists) => exists || socket.close(CLOSE.notFound),
@@ -134,8 +141,8 @@ export class Gateway {
           },
         )
       } else if (message.type === 'ping') {
-        peer.send('{"type":"pong"}')
-      } else if (!room) {
+        send('{"type":"pong"}')
+      } else if (!room || !peer) {
         socket.close(CLOSE.invalid)
       } else if (message.type === 'change') {
         room.change(peer, message.n, message.change)

@@ -15,6 +15,8 @@ export class ApiError extends Error {
 
 export const notFound = (what = 'This picture'): ApiError => new ApiError(404, 'NOT_FOUND', `${what} does not exist.`)
 
+export const notSignedIn = (): ApiError => new ApiError(401, 'NOT_SIGNED_IN', 'Log in first.')
+
 /** Text in one line. PostgreSQL refuses some control characters, and none of them makes sense here. */
 export const plainText = z.string().regex(/^\P{Cc}*$/u, 'No line breaks or control characters.')
 

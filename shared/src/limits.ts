@@ -10,6 +10,8 @@ export const LIMITS = {
   members: 50,
   searchText: 60,
   pageSize: 12,
+  /** The highest number of a page that can be asked for. */
+  page: 100_000,
 } as const
 
 /** How much one drawing message may contain. Bigger changes are split into several messages. */

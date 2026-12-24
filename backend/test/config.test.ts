@@ -36,7 +36,7 @@ it.each([
   expect(() => readConfig({ ...COMPLETE, [name]: value })).toThrow(name)
 })
 
-it('limits cookies to HTTPS when the application is only used over HTTPS', () => {
-  expect(readConfig(COMPLETE).secureCookies).toBe(false)
-  expect(readConfig({ ...COMPLETE, APP_ORIGINS: 'https://pixels.example.com' }).secureCookies).toBe(true)
+it('knows whether the application is only used over HTTPS', () => {
+  expect(readConfig(COMPLETE).httpsOnly).toBe(false)
+  expect(readConfig({ ...COMPLETE, APP_ORIGINS: 'https://pixels.example.com' }).httpsOnly).toBe(true)
 })

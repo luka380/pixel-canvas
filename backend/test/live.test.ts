@@ -3,6 +3,7 @@ import { CLOSE, MAX_RUNS_PER_PATCH, PixelDocument, type Snapshot } from '@pixel-
 import { describe, expect, it, vi } from 'vitest'
 import type { WebSocket } from 'ws'
 import { type Browser, useApp } from './support/app.js'
+import { DatabaseProxy } from './support/database-proxy.js'
 
 const app = useApp()
 const [RED, GREEN, BLUE, WHITE] = [0xff0000, 0x00ff00, 0x0000ff, 0xffffff]
@@ -240,13 +241,61 @@ describe('connections', () => {
     expect(await (await speak(ana, id, [hello(), ...pings])).closed).toBe(CLOSE.tooFast)
   })
 
-  it('are limited per picture', async () => {
+  it('of visitors are limited per address and picture, and never keep out those who may draw', async () => {
+    const [ana, ben, cleo] = [await app.person(), await app.person(), await app.person()]
+    const { id } = await ana.create({ access: 'invited' })
+    await ana.put(`/pictures/${id}/members/${ben.user.username}`)
+    const sockets: WebSocket[] = []
+    const enters = async (browser: Browser) => {
+      const { socket, received, closed } = await speak(browser, id, [hello()])
+      sockets.push(socket)
+      const welcomed = vi.waitFor(() => expect(received.length).toBeGreaterThan(0))
+      return Promise.race([welcomed.then(() => 'welcome'), closed])
+    }
+    const crowd = [app.visitor(), app.visitor(), app.visitor()]
+    const answers = []
+    for (const visitor of crowd) for (let i = 0; i < 21; i++) answers.push(await enters(visitor))
+    expect(answers.slice(0, 21)).toEqual([...Array(20).fill('welcome'), CLOSE.full])
+    expect(answers.filter((answer) => answer === 'welcome')).toHaveLength(50)
+    expect(await enters(app.visitor())).toBe(CLOSE.full)
+    expect(await enters(cleo)).toBe(CLOSE.full)
+    ana.address = ben.address = crowd[0]!.address
+    expect(await enters(ana)).toBe('welcome')
+    expect(await enters(ben)).toBe('welcome')
+    for (const socket of sockets) socket.close()
+  })
+
+  it('of people who may draw are limited as well, but there is always a place for the owner', async () => {
+    const ana = await app.person()
+    const { id } = await ana.create({ access: 'everyone' })
+    const crowd = await Promise.all(Array.from({ length: 51 }, () => app.person()))
+    const inside = await Promise.all(crowd.slice(0, 50).map((person) => speak(person, id, [hello()])))
+    await vi.waitFor(() => expect(inside.every(({ received }) => received.length > 0)).toBe(true))
+    expect(await (await speak(crowd[50]!, id, [hello()])).closed).toBe(CLOSE.full)
+    const windows = await Promise.all(Array.from({ length: 10 }, () => speak(ana, id, [hello()])))
+    await vi.waitFor(() => expect(windows.every(({ received }) => received.length > 0)).toBe(true))
+    expect(await (await speak(ana, id, [hello()])).closed).toBe(CLOSE.full)
+    for (const { socket } of [...inside, ...windows]) socket.close()
+  })
+
+  it('of a window whose person is not logged in any more end with that reason, instead of losing work silently', async () => {
     const ana = await app.person()
     const { id } = await ana.create()
-    const sockets = await Promise.all(Array.from({ length: 50 }, () => speak(ana, id, [hello()])))
-    await vi.waitFor(() => expect(sockets.every(({ received }) => received.length > 0)).toBe(true))
-    expect(await (await speak(ana, id, [hello()])).closed).toBe(CLOSE.full)
-    for (const { socket } of sockets) socket.close()
+    const a = await ana.open(id)
+    a.socket.terminate()
+    await a.until(() => expect(a.state).toBe('offline'))
+    a.paint(RED, [1, 1])
+    await app.query('DELETE FROM sessions WHERE user_id = $1', [ana.user.id])
+    await a.until(() => expect(a).toMatchObject({ state: 'ended', code: CLOSE.signedOut }))
+    expect(a.drawing.hasUnconfirmed).toBe(true)
+  })
+
+  it('of a window that a visitor opened stay without rights when somebody logs in', async () => {
+    const ana = await app.person()
+    const { id } = await ana.create()
+    const { socket, received } = await speak(ana, id, [{ ...hello(), user: null }])
+    await vi.waitFor(() => expect(received[0]).toMatchObject({ people: [{ user: null, canDraw: false }] }))
+    socket.close()
   })
 
   it('cannot use the window of somebody else', async () => {
@@ -340,6 +389,59 @@ describe('interruptions', () => {
 })
 
 describe('saving', () => {
+  it('loses nothing when the answer of the database is lost', async () => {
+    const proxy = new DatabaseProxy()
+    app.extra = { DB_PORT: await proxy.listen() }
+    await app.stop()
+    await app.start()
+    const [ana, ben] = [await app.person(), await app.person()]
+    const { id } = await ana.create()
+    const [a, b] = [await ana.open(id), await ben.open(id)]
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const lost = proxy.loseAnswerTo('COMMIT')
+    a.paint(RED, [1, 1])
+    await lost
+    // The drawing is stored, but the server cannot know it.
+    expect(await stored(id)).toMatchObject({ rev: 1 })
+    expect(a.last('saved')).toBeUndefined()
+    a.paint(GREEN, [2, 2])
+    a.paint(BLUE, [3, 3])
+    await b.until(() => expect(b.color(3, 3)).toBe(BLUE))
+    a.connection.stop()
+
+    // Ana is gone, so nobody can send her strokes again.
+    await b.until(() => expect(b.last('saved')).toMatchObject({ rev: 3 }))
+    vi.restoreAllMocks()
+    expect(b.messages.filter(({ type }) => type === 'welcome')).toHaveLength(1)
+    const drawing = await stored(id)
+    expect([1, 2, 3].map((i) => drawing.colorAt(i, i))).toEqual([RED, GREEN, BLUE])
+    b.close()
+    app.extra = {}
+    await app.stop()
+    proxy.close()
+    await app.start()
+  })
+
+  it('does not replace what another server has stored', async () => {
+    const ana = await app.person()
+    const { id } = await ana.create()
+    const a = await ana.open(id)
+    await app.query('UPDATE pictures SET rev = 7, writer = gen_random_uuid() WHERE id = $1', [id])
+    await app.query('UPDATE drawings SET history = $2 WHERE picture_id = $1', [
+      id,
+      JSON.stringify([{ client: 'other', action: 1, user: 'other', color: BLUE, runs: [0, 1], undone: 0 }]),
+    ])
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    a.paint(RED, [1, 1])
+    await a.until(() => expect(a.color(0, 0)).toBe(BLUE))
+    await a.saved()
+    expect(errors.mock.calls.join()).toContain('stored by another server')
+    vi.restoreAllMocks()
+    const drawing = await stored(id)
+    expect([drawing.rev, drawing.colorAt(0, 0), drawing.colorAt(1, 1)]).toEqual([8, BLUE, RED])
+    a.close()
+  })
+
   it('happens at most every two seconds, and when the last person leaves', async () => {
     const ana = await app.person()
     const { id } = await ana.create()

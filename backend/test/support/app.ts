@@ -23,6 +23,8 @@ export class TestApp {
   database = ''
   port = '0'
   private server: RunningServer | null = null
+  /** Settings that are known only when the test runs. */
+  extra: Record<string, string> = {}
 
   constructor(private readonly settings: Record<string, string>) {}
 
@@ -31,7 +33,7 @@ export class TestApp {
     const limits = { MAX_REGISTRATIONS_PER_HOUR: '1000' }
     // The same port after a restart, so that open pages find the server again.
     const env = { ...settingsFor(this.database), APP_ORIGINS: ORIGIN, PORT: this.port, TRUSTED_PROXIES: '1', ...limits }
-    this.server = await startServer(readConfig({ ...env, ...this.settings }))
+    this.server = await startServer(readConfig({ ...env, ...this.settings, ...this.extra }))
     this.port = String(this.server.port)
   }
 
@@ -88,7 +90,7 @@ let addresses = 0
 export class Browser {
   user!: UserDto
   cookie = ''
-  readonly address = `10.0.${(++addresses >> 8) & 255}.${addresses & 255}`
+  address = `10.0.${(++addresses >> 8) & 255}.${addresses & 255}`
 
   constructor(readonly app: TestApp) {}
 
@@ -111,8 +113,17 @@ export class Browser {
   get = (path: string) => this.request('GET', path)
   post = (path: string, body: unknown = {}) => this.request('POST', path, body)
   patch = (path: string, body: unknown) => this.request('PATCH', path, body)
-  put = (path: string) => this.request('PUT', path)
-  delete = (path: string) => this.request('DELETE', path)
+  put = (path: string, body?: unknown) => this.request('PUT', path, body)
+
+  /** The same person on another device. */
+  async elsewhere(password = PASSWORD): Promise<Browser> {
+    const other = this.app.visitor()
+    const { status, body } = await other.post('/auth/login', { username: this.user.username, password })
+    if (status !== 200) throw new Error(JSON.stringify(body))
+    other.user = this.user
+    return other
+  }
+  delete = (path: string, body?: unknown) => this.request('DELETE', path, body)
 
   async create(settings: Partial<PictureDetailsDto> = {}): Promise<PictureDetailsDto> {
     const body = { name: 'Test', width: 16, height: 16, access: 'everyone', ...settings }

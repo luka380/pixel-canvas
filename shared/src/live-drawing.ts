@@ -107,7 +107,7 @@ export class LiveDrawing {
   }
 
   hello(): ClientMessage {
-    return { type: 'hello', client: this.client, epoch: this.epoch, rev: this.confirmed?.rev ?? 0 }
+    return { type: 'hello', client: this.client, user: this.user, epoch: this.epoch, rev: this.confirmed?.rev ?? 0 }
   }
 
   /** The next changes to send, oldest first. */

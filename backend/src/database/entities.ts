@@ -62,6 +62,10 @@ export class Picture {
   @Column('integer')
   rev!: number
 
+  /** The opened picture, on whatever server, that stored the drawing last. */
+  @Column('uuid', { nullable: true, select: false })
+  writer!: string | null
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date
 

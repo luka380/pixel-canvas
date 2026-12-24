@@ -29,7 +29,7 @@ export interface RunningServer {
 export async function startServer(config: Config): Promise<RunningServer> {
   const database = await connectDatabase(config.database)
   const accounts = new Accounts(database)
-  const sessions = new Sessions(database, config.secureCookies)
+  const sessions = new Sessions(database, config.origins)
   const pictures = new Pictures(database, config.maxPicturesPerUser)
   const rooms = new Rooms(pictures)
   const gateway = new Gateway(config, sessions, rooms)
@@ -40,7 +40,7 @@ export async function startServer(config: Config): Promise<RunningServer> {
   app.use(
     helmet({
       // The application must also work on plain http://localhost.
-      strictTransportSecurity: config.secureCookies,
+      strictTransportSecurity: config.httpsOnly,
       contentSecurityPolicy: {
         useDefaults: false,
         directives: {
@@ -65,7 +65,16 @@ export async function startServer(config: Config): Promise<RunningServer> {
     await database.query('SELECT 1')
     response.json({ status: 'ok' })
   })
-  api.use('/auth', accountRoutes({ config, accounts, sessions, onLogout: (session) => gateway.closeSession(session) }))
+  api.use(
+    '/auth',
+    accountRoutes({
+      config,
+      accounts,
+      sessions,
+      onSessionsEnded: (hasEnded) => gateway.endSessions(hasEnded),
+      onPicturesDeleted: async (ids) => void (await Promise.allSettled(ids.map((id) => rooms.closeDeleted(id)))),
+    }),
+  )
   api.use('/pictures', pictureRoutes({ accounts, pictures, sessions, rooms }))
   api.use(() => {
     throw notFound('This address')

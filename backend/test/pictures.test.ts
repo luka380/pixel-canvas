@@ -37,12 +37,20 @@ describe('creating', () => {
     [{ name: '   ' }, 'name: Give the picture a name'],
     [{ name: 'x'.repeat(61) }, 'name: At most 60'],
     [{ name: 'a\nb' }, 'name: No line breaks'],
+    [{ name: '\u200b\u200d\u2800' }, 'name: Give the picture a name'],
+    [{ name: '\u3164' }, 'name: Give the picture a name'],
+    [{ name: '\u202egnp.exe' }, 'name: It contains characters that cannot be shown'],
+    [{ name: 'half \ud83c' }, 'name: It contains characters that cannot be shown'],
     [{ access: 'friends' }, 'access'],
   ])('refuses %j', async (wrong, message) => {
     const ana = await app.person()
     const { status, body } = await ana.post('/pictures', { name: 'x', width: 8, height: 8, access: 'owner', ...wrong })
     expect(status).toBe(400)
     expect(body.message).toContain(message)
+  })
+
+  it.each(['čćžš ЉЊЏ', '👩‍🎨', '❤️', 'צבע', '...'])('accepts the name %s', async (name) => {
+    expect((await (await app.person()).create({ name })).name).toBe(name)
   })
 
   it('needs a login', async () => {
@@ -105,6 +113,16 @@ describe('the gallery', () => {
     expect(names((await ben.get('/pictures?invited=true')).body.pictures)).toEqual(['For Ben'])
     expect((await ana.get('/pictures?invited=true')).body.pictures).toEqual([])
     expect((await app.visitor().get('/pictures?invited=true')).status).toBe(401)
+  })
+
+  it('shows the own pictures only to somebody who is logged in, and never those of everybody instead', async () => {
+    const [ana, ben] = [await app.person(), await app.person()]
+    await ana.create({ name: 'Hers' })
+    await ben.create({ name: 'His' })
+    expect(names((await ana.get('/pictures?mine=true')).body.pictures)).toEqual(['Hers'])
+    await ana.post('/auth/logout')
+    expect(await ana.get('/pictures?mine=true')).toMatchObject({ status: 401, body: { code: 'NOT_SIGNED_IN' } })
+    expect((await ana.get('/pictures?author=')).status).toBe(400)
   })
 
   it.each(['page=0', 'page=x', 'search=%00', 'author=%00', 'sort=random', `search=${'x'.repeat(61)}`])(
@@ -217,7 +235,7 @@ describe('example pictures', () => {
 
   it('are added once, by people that one can log in as', async () => {
     const { total } = (await demo.visitor().get('/pictures')).body
-    expect(total).toBe(15)
+    expect(total).toBe(18)
     await demo.stop()
     await demo.start()
     const mila = demo.visitor()

@@ -30,6 +30,7 @@ class Disk {
   content = JSON.stringify(PixelDocument.blank(24, 20).toSnapshot())
   rights: PictureRights = { name: 'Test', owner: 'ana', ownerId: 'ana', access: 'everyone', memberIds: new Set() }
   saves = 0
+  private writer = ''
 
   constructor(private readonly random: Random) {}
 
@@ -52,13 +53,15 @@ class Disk {
         await wait()
         return { ...this.rights }
       },
-      saveDrawing: async (_id, document, basedOn) => {
+      saveDrawing: async (_id, document, basedOn, writer) => {
         const content = JSON.stringify(document.toSnapshot())
         await wait()
         if (this.random.chance(0.1)) throw new Error('The database is not available')
-        if (this.document.rev !== basedOn) throw new PictureGone()
+        if (this.document.rev !== basedOn && this.writer !== writer) throw new PictureGone()
         this.content = content
+        this.writer = writer
         this.saves++
+        if (this.random.chance(0.1)) throw new Error('The answer of the database is lost')
       },
     }
   }
@@ -92,6 +95,7 @@ class Link implements LiveSocket {
     this.peer = {
       id: `peer ${random.next()}`,
       user: user === null ? null : { id: user, username: user },
+      address: 'somewhere',
       send: (text) => this.travel('down', () => this.onmessage?.({ data: text })),
       close: (code) => {
         this.travel('down', () => this.onclose?.({ code }))

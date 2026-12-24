@@ -25,7 +25,13 @@ const change = z.discriminatedUnion('kind', [
 ])
 
 const message = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('hello'), client, epoch: z.string().max(36).nullable(), rev: z.int().min(0) }),
+  z.object({
+    type: z.literal('hello'),
+    client,
+    user: z.string().max(36).nullable().optional(),
+    epoch: z.string().max(36).nullable(),
+    rev: z.int().min(0),
+  }),
   z.object({ type: z.literal('change'), n: number, change }),
   z.object({ type: z.literal('cursor'), at: z.object({ x: coordinate, y: coordinate }).nullable() }),
   z.object({ type: z.literal('ping') }),

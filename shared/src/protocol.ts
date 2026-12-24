@@ -4,8 +4,11 @@ import type { DrawingChange, OrderedChange, Snapshot } from './document.js'
 /** Messages of the live connection, /api/live?picture=<id>. All are JSON. */
 
 export type ClientMessage =
-  /** Always the first message. `epoch` and `rev` say what the client already has. */
-  | { type: 'hello'; client: string; epoch: string | null; rev: number }
+  /**
+   * Always the first message. `user` is the id of whoever was logged in when the window was opened, or null for a
+   * visitor. `epoch` and `rev` say what the client already has.
+   */
+  | { type: 'hello'; client: string; user?: string | null; epoch: string | null; rev: number }
   | { type: 'change'; n: number; change: DrawingChange }
   /** Position of the pointer in cells, or null when it left the picture. */
   | { type: 'cursor'; at: Position | null }
@@ -64,6 +67,7 @@ export const CLOSE = {
   tooFast: 4108,
   /** The same window has connected again. */
   replaced: 4109,
+  /** All places are taken. The people who may draw have places of their own. */
   full: 4113,
   tooSlow: 4115,
   /** Standard code for a server that restarts. */

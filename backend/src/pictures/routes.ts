@@ -11,10 +11,16 @@ import { mayDraw, type Pictures, toDto, toRights } from './pictures.js'
 
 const { size, pictureName, searchText } = LIMITS
 
+/** Characters that take no space or are not there at all, such as a space without width or half of an emoji. */
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Z}\p{C}\p{M}\u2800]/gu
+/** They change the direction of writing, which can make a name look like a different one. Cs is half of an emoji. */
+const MISLEADING = /[\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
+
 const name = plainText
   .trim()
-  .min(1, 'Give the picture a name.')
   .max(pictureName.max, `At most ${pictureName.max} characters.`)
+  .refine((text) => !MISLEADING.test(text), 'It contains characters that cannot be shown.')
+  .refine((text) => text.replace(INVISIBLE, '') !== '', 'Give the picture a name.')
 const access = z.enum(ACCESS_RULES)
 const side = z.int('A whole number.').min(size.min, `At least ${size.min}.`).max(size.max, `At most ${size.max}.`)
 
@@ -26,10 +32,11 @@ const changes = z
 
 const search = z.object({
   search: plainText.trim().max(searchText).optional(),
-  author: plainText.max(LIMITS.username.max).optional(),
+  author: plainText.min(1).max(LIMITS.username.max).optional(),
+  mine: z.literal('true').optional(),
   invited: z.literal('true').optional(),
   sort: z.enum(SORT_ORDERS).default('changed'),
-  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  page: z.coerce.number().int().min(1).max(LIMITS.page).default(1),
 })
 
 interface Parts {
@@ -56,13 +63,15 @@ export function pictureRoutes({ accounts, pictures, sessions, rooms }: Parts): R
   }
 
   router.get('/', async (request, response) => {
-    const { search: text, author, invited, sort, page } = parse(search, request.query)
-    const invitedUserId = invited && (await sessions.require(request)).id
-    response.json(await pictures.search({ text, author, invitedUserId, sort, page }))
+    const { search: text, author, mine, invited, sort, page } = parse(search, request.query)
+    // These depend on the session, and must not turn into the pictures of everybody without one.
+    const userId = mine || invited ? (await sessions.require(request)).user.id : undefined
+    const [ownerId, invitedUserId] = [mine && userId, invited && userId]
+    response.json(await pictures.search({ text, author, ownerId, invitedUserId, sort, page }))
   })
 
   router.post('/', async (request, response) => {
-    const user = await sessions.require(request)
+    const { user } = await sessions.require(request)
     const id = await pictures.create(user.id, parse(newPicture, request.body))
     response.status(201).json(await details(id, user.id))
   })
@@ -81,7 +90,7 @@ export function pictureRoutes({ accounts, pictures, sessions, rooms }: Parts): R
 
   router.patch('/:id', async (request, response) => {
     const { id } = request.params
-    const user = await sessions.require(request)
+    const { user } = await sessions.require(request)
     await pictures.getOwn(id, user.id)
     const { name, access, width, height } = parse(changes, request.body)
     if (name !== undefined || access !== undefined) {
@@ -94,7 +103,7 @@ export function pictureRoutes({ accounts, pictures, sessions, rooms }: Parts): R
 
   router.delete('/:id', async (request, response) => {
     const { id } = request.params
-    const user = await sessions.require(request)
+    const { user } = await sessions.require(request)
     await pictures.getOwn(id, user.id)
     await pictures.delete(id)
     await rooms.closeDeleted(id)
@@ -112,7 +121,7 @@ export function pictureRoutes({ accounts, pictures, sessions, rooms }: Parts): R
 
   router.put('/:id/members/:name', async (request, response) => {
     const { id, name } = request.params
-    const user = await sessions.require(request)
+    const { user } = await sessions.require(request)
     await pictures.addMember(id, await membership(await pictures.getOwn(id, user.id), name))
     await rooms.refreshRights(id)
     response.json(await details(id, user.id))
@@ -120,7 +129,7 @@ export function pictureRoutes({ accounts, pictures, sessions, rooms }: Parts): R
 
   router.delete('/:id/members/:name', async (request, response) => {
     const { id, name } = request.params
-    const user = await sessions.require(request)
+    const { user } = await sessions.require(request)
     await pictures.removeMember(id, await membership(await pictures.getOwn(id, user.id), name))
     await rooms.refreshRights(id)
     response.json(await details(id, user.id))

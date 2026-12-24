@@ -36,8 +36,8 @@ const settings = z
       password: env.DB_PASSWORD,
     },
     origins: env.APP_ORIGINS,
-    /** Cookies are limited to HTTPS as soon as the application is used over HTTPS. */
-    secureCookies: env.APP_ORIGINS.every((address) => address.startsWith('https:')),
+    /** Whether browsers may be told never to use plain HTTP. */
+    httpsOnly: env.APP_ORIGINS.every((address) => address.startsWith('https:')),
     trustedProxies: env.TRUSTED_PROXIES,
     maxPicturesPerUser: env.MAX_PICTURES_PER_USER,
     maxRegistrationsPerHour: env.MAX_REGISTRATIONS_PER_HOUR,
