@@ -191,9 +191,10 @@ describe('connections', () => {
       })
     expect(await status(ana.socket(id, { origin: 'http://evil.test' }))).toBe(403)
     expect(await status(ana.socket(id, { origin: '' }))).toBe(403)
-    expect(await status(ana.socket('xyz'))).toBe(404)
-    const { closed } = await speak(ana, randomUUID(), [hello()])
-    expect(await closed).toBe(CLOSE.notFound)
+    for (const unknown of ['xyz', randomUUID()]) {
+      const { closed } = await speak(ana, unknown, [hello()])
+      expect(await closed).toBe(CLOSE.notFound)
+    }
   })
 
   it('know people by their cookie only, not by the address', async () => {

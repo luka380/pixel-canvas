@@ -69,8 +69,7 @@ export class Gateway {
   private async accept(request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     socket.on('error', () => socket.destroy())
     const url = new URL(request.url ?? '/', 'http://localhost')
-    const picture = z.uuid().safeParse(url.searchParams.get('picture'))
-    if (url.pathname !== LIVE_PATH || !picture.success) return refuse(socket, 404)
+    if (url.pathname !== LIVE_PATH) return refuse(socket, 404)
     // Browsers send cookies with WebSockets of any website, so this check is what keeps other websites out.
     if (!isOwnOrigin(request, this.config.origins)) return refuse(socket, 403)
     const address = clientAddress(request, this.config.trustedProxies)
@@ -79,7 +78,10 @@ export class Gateway {
 
     const signedIn = await this.sessions.find(request)
     this.server.handleUpgrade(request, socket, head, (webSocket) => {
-      this.serve({ socket: webSocket, address, signedIn, alive: true }, picture.data)
+      // Browsers do not tell a page why a connection was refused, but they do tell it the code of a closed one.
+      const picture = z.uuid().safeParse(url.searchParams.get('picture'))
+      if (picture.success) this.serve({ socket: webSocket, address, signedIn, alive: true }, picture.data)
+      else webSocket.close(CLOSE.notFound)
     })
   }
 
