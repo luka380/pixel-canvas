@@ -1,7 +1,7 @@
 import type { PixelDocument } from '@pixel-canvas/shared'
 
 /** The picture as a canvas with one pixel per cell. */
-export function toCanvas({ width, height, pixels }: PixelDocument): HTMLCanvasElement {
+function toCanvas({ width, height, pixels }: PixelDocument): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height

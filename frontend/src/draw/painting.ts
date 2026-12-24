@@ -90,5 +90,3 @@ export function usePainting(drawing: LiveDrawing, changed: () => void) {
 
   return { tool, color, brush, recent, choose, start, move, end, undo, redo, clear }
 }
-
-export type Painting = ReturnType<typeof usePainting>

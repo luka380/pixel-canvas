@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import PixelIcon from '../components/PixelIcon.vue'
-import type { IconName } from '../pixels/icons'
 import { type Tool, TOOLS } from './painting'
 
 defineProps<{ tool: Tool; canDraw: boolean; canUndo: boolean; canRedo: boolean }>()
@@ -12,13 +11,6 @@ const LABELS: Record<Tool, string> = {
   fill: 'Fill an area (F)',
   picker: 'Pick a colour from the picture (I)',
   hand: 'Move the picture (H)',
-}
-const ICON: Record<Tool, IconName> = {
-  pencil: 'pencil',
-  eraser: 'eraser',
-  fill: 'fill',
-  picker: 'picker',
-  hand: 'hand',
 }
 </script>
 
@@ -35,7 +27,7 @@ const ICON: Record<Tool, IconName> = {
       :disabled="!canDraw && name !== 'hand'"
       @click="emit('choose', name)"
     >
-      <PixelIcon :name="ICON[name]" />
+      <PixelIcon :name="name" />
     </button>
     <!-- Opens the colours on a phone, where there is no room for them. -->
     <slot />

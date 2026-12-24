@@ -28,7 +28,7 @@ export interface Storage {
   rights(id: string): Promise<PictureRights | null>
 }
 
-export const ROOM_TIMES = {
+const ROOM_TIMES = {
   /** Changes and cursors are collected for this long and then sent together. */
   sendAfter: 40,
   /** A picture is saved this long after a change, and so never more often. */

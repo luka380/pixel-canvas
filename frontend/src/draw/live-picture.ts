@@ -12,7 +12,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { liveUrl } from '../api'
 
 /** A UUID. The function of the browser for it exists only on HTTPS and localhost. */
-export function randomId(): string {
+function randomId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   bytes[6] = (bytes[6]! & 0x0f) | 0x40
   bytes[8] = (bytes[8]! & 0x3f) | 0x80
@@ -132,5 +132,3 @@ export function useLivePicture(id: string, user: string | null, onRejected: () =
     moveCursor: (at: Position | null) => connection.moveCursor(at),
   }
 }
-
-export type LivePicture = ReturnType<typeof useLivePicture>

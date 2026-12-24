@@ -14,7 +14,7 @@ import type { Peer, Room } from './room.js'
 import type { Rooms } from './rooms.js'
 import { TokenBucket } from './token-bucket.js'
 
-export const LIVE_PATH = '/api/live'
+const LIVE_PATH = '/api/live'
 
 const HEARTBEAT = 25_000
 const HELLO_WITHIN = 10_000
